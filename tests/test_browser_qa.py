@@ -261,9 +261,13 @@ def test_recommendations_and_position_personalization(page):
     page.locator("#pairResumeA").select_option(label="Java형 QA · Java형")
     page.locator("#pairResumeB").select_option(label="일반형 QA · 일반형")
     page.locator("#pairPortfolioA").select_option(label="교차 QA · Node형")
-    page.locator("#compareCombinations").click()
+    page.locator("#recommendationSort").select_option("deadline")
+    with page.expect_request(lambda request: request.url.endswith("/api/recommendations/compare")) as compare_request:
+        page.locator("#compareCombinations").click()
+    assert compare_request.value.post_data_json["sort"] == "deadline"
     expect(page.locator(".variant-stat")).to_have_count(2)
     expect(page.locator(".variant-stats")).to_contain_text("조합 A")
+    expect(page.locator("#recommendationReport")).to_have_text("마감일순 비교 리포트 (5건)")
     page.locator("#closeExperience").click()
     open_position(page)
     page.get_by_label("개인 적합도").select_option(label="Java형")

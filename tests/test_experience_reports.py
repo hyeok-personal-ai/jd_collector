@@ -317,6 +317,7 @@ def test_report_escapes_untrusted_source_and_pdf_korean():
 def test_variant_comparison_same_pool_separate_evidence_and_report(client):
     from app import api
     from app.database import Job, JobEmbedding, get_session
+    from datetime import date
     from sqlalchemy import select
     store = ExperienceStore()
     java = store.save('Synthetic Java', 'resume', 'Java', 'Java와 Spring API를 구현하고 Redis 오류 경로를 테스트했습니다.')
@@ -343,6 +344,21 @@ def test_variant_comparison_same_pool_separate_evidence_and_report(client):
             for variant in item['variants']:
                 for row in variant['assessment']['requirements']:
                     assert all(e['variant'] == variant['variant'] for e in row['evidence'])
+        first, second = result['items']
+        db.get(Job, first['job']['id']).deadline_on = date(2090, 1, 3)
+        db.get(Job, second['job']['id']).deadline_on = date(2090, 1, 2)
+        db.commit()
+        deadline_payload = {**payload, 'sort': 'deadline'}
+        deadline = client.post('/api/recommendations/compare', json=deadline_payload, headers=HEADERS).json()
+        assert deadline['sort'] == 'deadline'
+        assert [item['job']['id'] for item in deadline['items']] == [second['job']['id'], first['job']['id']]
+        for original, ordered in zip(result['items'], reversed(deadline['items'])):
+            assert [(row['variant'], row['rank']) for row in original['variants']] == [
+                (row['variant'], row['rank']) for row in ordered['variants']]
+            assert original['fit']['score'] == ordered['fit']['score']
+        deadline_report = client.post('/api/reports', json={**deadline_payload, 'kind':'variants','format':'md'}, headers=HEADERS)
+        assert deadline_report.status_code == 200
+        assert deadline_report.text.index('## ' + second['job']['title']) < deadline_report.text.index('## ' + first['job']['title'])
         for fmt in ('html', 'md'):
             r = client.post('/api/reports', json={**payload, 'kind':'variants','format':fmt}, headers=HEADERS)
             assert r.status_code == 200 and 'SHA-256' in r.text

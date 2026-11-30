@@ -148,6 +148,8 @@ def variants_report(data):
               ('p', '분석 시각: ' + datetime.now(ZoneInfo('Asia/Seoul')).isoformat(timespec='seconds')),
               ('p', f"동일 후보 {data['eligible']}건 / 비교 {data['compared']}건 / 미색인 또는 변경 중 {data['unindexed']}건")]
     facts = data.get('candidate_facts', {})
+    if data.get('sort') == 'deadline':
+        blocks.append(('p', '표시 순서 · 마감일 빠른순. 문서 유형별 순위는 복합 적합도 기준입니다.'))
     blocks.append(('p', '사용자 확인 백엔드 실무 경력: ' + (f"{facts['professional_months']}개월" if facts.get('professional_months') is not None else '미확인') + ' (교육·사이드 프로젝트 제외)'))
     for variant in data['variants']:
         blocks.append(('p', variant['variant'] + ': ' + ' · '.join(f'{k} {v}건' for k, v in variant['counts'].items())))

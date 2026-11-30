@@ -404,7 +404,7 @@ def recommend(db, document_ids, conditions=(), limit=20, store=None, *, analysis
             'note': '업무·필수·우대 근거와 의미 유사도를 합쳐 정렬했습니다. 적합도는 문서 근거를 비교하기 위한 점수입니다.'}
 
 
-def compare_variants(db, document_ids, conditions=(), limit=20, store=None, *, combinations=()):
+def compare_variants(db, document_ids, conditions=(), limit=20, store=None, *, combinations=(), sort='fit'):
     """Assess every indexed candidate against each variant, never blend versions."""
     from sqlalchemy import select, func
     from .database import Job
@@ -510,7 +510,14 @@ def compare_variants(db, document_ids, conditions=(), limit=20, store=None, *, c
             'selection_label': selection_label, 'priority': winner['assessment']['priority'],
             'best_variant_reason': reasons, 'variants': variant_rows,
             '_order': order(winner)})
-    combined.sort(key=lambda i: i['_order'])
+    def display_order(item):
+        fit_order = item['_order']
+        if sort == 'deadline':
+            deadline = item['analysis']['conditions']['deadline_on']
+            return (fit_order[0], deadline is None, deadline or '', *fit_order[1:])
+        return fit_order
+
+    combined.sort(key=display_order)
     combined = combined[:limit]
     finalist_ids = [item['job']['id'] for item in combined]
     detail_conditions = (*conditions, Job.id.in_(finalist_ids))
@@ -537,7 +544,7 @@ def compare_variants(db, document_ids, conditions=(), limit=20, store=None, *, c
         if job := db.get(Job, job_id):
             add_technology_evidence(job, item['analysis'])
         verified.append(item)
-    return {'status': 'ready', 'items': verified, 'eligible': eligible, 'compared': len(common),
+    return {'status': 'ready', 'items': verified, 'sort': sort, 'eligible': eligible, 'compared': len(common),
             'unindexed': eligible-len(common), 'variants': summaries,
             'documents': [d for r in results.values() for d in r['documents']],
             'candidate_facts': candidate_facts,

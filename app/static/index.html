@@ -959,13 +959,14 @@ async function compareSelectedDocuments(custom=false){
  button.disabled=true;box.replaceChildren();lastRecommendationRequest=null;document.querySelector('#recommendationReport').disabled=true;
  status.textContent='같은 후보 공고를 문서 유형마다 분석하고 있습니다. 프로젝트 기간을 실무 경력으로 계산하지 않습니다…';
  try{
-  const request=custom?{combinations:selectedCombinations(),filters:selectedSearchFilters(),limit:20}
-    :{document_ids:[...selectedDocuments],filters:selectedSearchFilters(),limit:20};
+  const sort=document.querySelector('#recommendationSort').value;
+  const request={filters:selectedSearchFilters(),limit:20,sort,
+    ...(custom?{combinations:selectedCombinations()}:{document_ids:[...selectedDocuments]})};
   const data=await write('/api/recommendations/compare','POST',request);
   if(seq!==documentSequence)return;
   if(data.status!=='ready'){status.textContent=data.note;return}
   document.querySelector('#documentSelection').open=false;lastRecommendationRequest={...request,kind:'variants'};document.querySelector('#recommendationReport').disabled=false;
-  document.querySelector('#recommendationReport').textContent='상위 5건 비교 리포트';
+  document.querySelector('#recommendationReport').textContent=data.sort==='deadline'?'마감일순 비교 리포트 (5건)':'상위 5건 비교 리포트';
   status.textContent=data.compared+'건 비교'+(data.unindexed?' · 준비 중 '+data.unindexed+'건':'');
   const summary=el('div',null,'analysis-block variant-stats');
   for(const variant of data.variants){const metric=el('div',null,'variant-stat');metric.append(el('strong',variant.variant));for(const [state,count] of Object.entries(variant.counts))metric.append(el('span',state+' '+count+'건'));summary.append(metric)}box.append(summary);
@@ -977,7 +978,7 @@ async function compareSelectedDocuments(custom=false){
    if(item.fit)card.append(renderFit(item.fit));
    for(const variant of item.variants){
     const details=el('details');details.open=false;
-    details.append(el('summary',variant.variant+' · 유형 내 '+variant.rank+'위 · '+(variant.fit?variant.fit.score.toFixed(1)+'점':variant.assessment.priority)));
+    details.append(el('summary',variant.variant+' · 유형 내 적합도 '+variant.rank+'위 · '+(variant.fit?variant.fit.score.toFixed(1)+'점':variant.assessment.priority)));
     if(variant.distinct_evidence.length)details.append(el('p','이 유형에서만 확인한 근거: '+variant.distinct_evidence.join(' / ')));
     if(variant.evidence_in_other_versions.length)details.append(el('p','다른 유형에는 근거가 있는 조건: '+variant.evidence_in_other_versions.join(' / ')+'. 버전 차이를 확인한 뒤 실제 경험에 맞게 보완하세요.','small-note'));
     details.append(renderQualification(variant.assessment));card.append(details);

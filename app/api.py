@@ -888,7 +888,7 @@ def recommend_documents(body:RecommendationInput,db:SessionDep):
 def compare_document_variants(body:ComparisonInput,db:SessionDep):
     from .experience import compare_variants
     try:return compare_variants(db,body.document_ids,body.filters.conditions(db),body.limit,
-                                combinations=[pair.model_dump() for pair in body.combinations])
+                                combinations=[pair.model_dump() for pair in body.combinations], sort=body.sort)
     except ValueError as exc:raise HTTPException(422,str(exc))
 
 
@@ -952,7 +952,7 @@ def export_report(body:ReportInput,db:SessionDep):
         elif body.kind=='variants':
             from .experience import compare_variants
             data=compare_variants(db,body.document_ids,body.filters.conditions(db),body.limit,
-                                  combinations=[pair.model_dump() for pair in body.combinations])
+                                  combinations=[pair.model_dump() for pair in body.combinations], sort=body.sort)
             if data['status']!='ready':raise HTTPException(409,'문서 색인이 끝난 뒤 다시 시도하세요.')
             blocks=reports.variants_report(data)
         else:
