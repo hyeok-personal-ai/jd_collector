@@ -32,6 +32,47 @@ def test_position_report_keeps_personal_evidence_opt_in(client):
     assert html.status_code == 200 and '회사·포지션 지원 리포트' in html.text
 
 
+def test_position_report_cites_relevant_pages_next_to_personal_edit(client):
+    from pathlib import Path
+    from app import api
+    from app.control import data_dir
+    from app.database import Job, get_session
+
+    job_id = client.get('/api/jobs').json()['items'][0]['id']
+    session = api.app.dependency_overrides[get_session]()
+    db = next(session)
+    try:
+        db.get(Job, job_id).body_text = '자격요건\nLLM을 활용한 API 설계 경험\n백엔드 실무 경력 5년 이상'
+        db.commit()
+    finally:
+        session.close()
+    guides = [
+        {'source': 'Example AI Guide', 'pages': [2, 3], 'principle': 'Describe work and validation.', 'uses': ['ai']},
+        {'source': 'Example Design Guide', 'pages': [7], 'principle': 'Show design choices.', 'uses': ['design']},
+        {'source': 'Example Unrelated Guide', 'pages': [10], 'principle': 'Describe timing.', 'uses': ['measurement']},
+    ]
+    guide_file = Path(data_dir()) / 'writing-guides.json'
+    guide_file.write_text(json.dumps(guides), encoding='utf-8')
+    doc = ExperienceStore().save('Synthetic resume', 'resume', 'Java', TEXT)
+    params = {'kind': 'position', 'ids': [job_id], 'document_ids': [doc['id']]}
+    response = client.post('/api/reports', json={**params, 'format': 'json'}, headers=HEADERS)
+    assert response.status_code == 200
+    guidance = response.json()['items'][0]['personal_assessments'][0]['guidance']
+    technical = next(row for row in guidance if 'LLM' in row['requirement'])
+    assert [ref['source'] for ref in technical['writing_guide_refs']] == ['Example AI Guide', 'Example Design Guide']
+    assert technical['writing_guide_refs'][0]['pages'] == [2, 3]
+    assert '[실제 프로젝트]' in technical['resume_template']
+    eligibility = next(row for row in guidance if '5년' in row['requirement'])
+    assert eligibility['writing_guide_refs'] == [] and eligibility['resume_template'] is None
+    for fmt in ('md', 'html'):
+        response = client.post('/api/reports', json={**params, 'format': fmt}, headers=HEADERS)
+        assert response.status_code == 200 and '보완 기준 출처 · Example AI Guide · PDF 2, 3쪽' in response.text
+    pypdf = pytest.importorskip('pypdf')
+    pdf = client.post('/api/reports', json={**params, 'format': 'pdf'}, headers=HEADERS)
+    assert pdf.status_code == 200
+    assert 'Example AI Guide' in ''.join(page.extract_text() for page in pypdf.PdfReader(io.BytesIO(pdf.content)).pages)
+
+
 def test_document_lifecycle_and_input_guards(client):
     body = {'title': 'Synthetic portfolio', 'kind': 'portfolio', 'variant': 'Java', 'text': TEXT}
     assert client.post('/api/documents', json=body).status_code == 403

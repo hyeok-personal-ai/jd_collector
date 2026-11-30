@@ -27,6 +27,21 @@ def load_writing_guides():
     return json.loads(content)
 
 
+def match_writing_guides(guidance, guides):
+    """Attach reviewed page references only to the suggested writing changes they cover."""
+    references = []
+    used = set()
+    for topic in guidance.get('writing_topics', []):
+        for guide in guides:
+            if topic in guide.get('uses', []) and guide['source'] not in used:
+                references.append({key: guide[key] for key in ('source', 'pages', 'principle')})
+                used.add(guide['source'])
+                break
+        if len(references) == 2:
+            break
+    return {**guidance, 'writing_guide_refs': references}
+
+
 def public_link(value):
     if not value:
         return None
@@ -77,6 +92,7 @@ def hiring_context(db, job, company, organizations, catalog):
 
 
 def build_position_report(db, jobs, documents=(), candidate_facts=None, *, combine_documents=False, store=None):
+    writing_guides = load_writing_guides() if documents else []
     organizations = {}
     catalog = load_companies()
     for name in db.scalars(select(Job.organization).distinct()):
@@ -120,6 +136,9 @@ def build_position_report(db, jobs, documents=(), candidate_facts=None, *, combi
             else:
                 assessment = assess_analysis(analysis, selected, candidate_facts=candidate_facts)
                 matches.append({'variant': variant, 'fit': None, **assessment})
+        for assessment in matches:
+            assessment['guidance'] = [match_writing_guides(guide, writing_guides)
+                                      for guide in assessment['guidance']]
         items.append({
             'job_id': job.id, 'title': job.title,
             'company': hiring_context(db, job, normalize_company(job.organization), organizations, catalog),
@@ -131,5 +150,5 @@ def build_position_report(db, jobs, documents=(), candidate_facts=None, *, combi
         })
     return {'schema_version': 1, 'generated_at': datetime.now(timezone.utc).isoformat(),
             'scope': '수집 공고와 등록된 공식 채용 링크 기반. 회사 규모·재무·평판 등 별도 확인이 필요한 정보는 포함하지 않습니다.',
-            'writing_guides': load_writing_guides() if documents else [],
+            'writing_guides': writing_guides,
             'items': items}

@@ -76,14 +76,29 @@ def position_report(data):
                         blocks += [('p', evidence['document_title'] + page), ('quote', evidence['text'])]
             for guide in [g for g in assessment['guidance'] if g['category'] in ('required', 'duties')
                           and g['state'] not in ('supported', 'optional')][:4]:
-                blocks += [('quote', guide['requirement']), ('p', '이력서 · ' + guide['resume_action']),
-                           ('p', '포트폴리오 · ' + guide['portfolio_action'])]
+                blocks += guidance_blocks(guide)
     if data.get('writing_guides'):
         blocks.append(('h2', '문서 수정의 참고 기준'))
         for guide in data['writing_guides']:
             pages = ', '.join(str(p) for p in guide['pages'])
             blocks += [('p', guide['principle']),
                        ('p', guide['source'] + ' · PDF ' + pages + '쪽')]
+    return blocks
+
+
+def guidance_blocks(guide):
+    blocks = [('quote', guide['requirement']), ('p', '이력서 · ' + guide['resume_action']),
+              ('p', '포트폴리오 · ' + guide['portfolio_action'])]
+    for evidence in guide.get('evidence', [])[:1]:
+        location = evidence['document_title']
+        if evidence.get('page'):
+            location += f" {evidence['page']}쪽"
+        blocks += [('p', '연결할 실제 경험 · ' + location), ('quote', evidence['text'])]
+    if template := guide.get('resume_template'):
+        blocks.append(('p', '문장 틀 · ' + template))
+    for reference in guide.get('writing_guide_refs', []):
+        pages = ', '.join(str(p) for p in reference['pages'])
+        blocks.append(('p', f"보완 기준 출처 · {reference['source']} · PDF {pages}쪽"))
     return blocks
 
 

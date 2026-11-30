@@ -256,8 +256,24 @@ def improvement(assessment, passages=None):
         resume = f'“{text[:100]}”에 대응하는 본인 행동과 결과를 {location}에 연결하세요. 사실로 확인되지 않은 능력은 추가하지 마세요.'
         portfolio = '이 조건을 보여주는 실제 작업·의사결정·검증 자료가 있는지 확인하고 없으면 보완 과제로 남기세요.'
     limitations = [e for e in evidence if LIMITATION.search(e['text'])]
+    writing_topics = []
+    resume_template = None
+    if assessment['state'] != 'optional' and not assessment['hard_condition']:
+        resume_template = '[실제 프로젝트]에서 [내가 맡아 수행한 일]을 했고, [기록으로 확인한 결과와 확인 범위]를 남겼습니다.'
+        if re.search(r'(?<![A-Za-z0-9])(?:AI|LLM|RAG|생성형|인공지능)(?![A-Za-z0-9])', text, re.I):
+            writing_topics.append('ai')
+        if topic and topic[0] in {'cache', 'query', 'testing'}:
+            writing_topics.append('measurement')
+            resume_template = '[실제 프로젝트]에서 [내가 바꾼 부분]을 [같은 입력과 환경]으로 검증했고, [측정 기록에 있는 결과]를 확인했습니다.'
+        elif topic and topic[0] in {'database', 'messaging', 'deployment', 'security', 'api'}:
+            writing_topics.append('design')
+            resume_template = '[실제 프로젝트]에서 [내가 맡은 기능]을 [확인 가능한 제약] 때문에 [설계 결정]으로 구현하고, [실제로 한 검증]으로 확인했습니다.'
+        if assessment['category'] == 'duties' and evidence:
+            writing_topics.append('transfer')
+        writing_topics.extend(('evidence', 'placement' if assessment['category'] == 'duties' else 'consistency'))
     return {'category': assessment['category'], 'requirement': text, 'state': assessment['state'],
             'resume_action': resume, 'portfolio_action': portfolio,
+            'resume_template': resume_template, 'writing_topics': writing_topics,
             'action': resume + ' ' + portfolio, 'evidence': evidence,
             'limitations': limitations,
             'verification': '실제 경험·코드·측정 기록에 있는 내용만 사용하세요. 유사도는 사실 확인 수단이 아닙니다.'}
