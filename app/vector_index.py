@@ -14,6 +14,7 @@ from .database import Job, JobEmbedding, JobClassification, SessionLocal, init_d
 from .locking import FileLock
 from .posting_analysis import structured_analysis, plain_body
 from .posting_sections import extract_sections
+from .storage_budget import StorageBudgetExceeded, require_capacity
 
 MODEL = 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2'
 MODEL_KEY = MODEL + ':sections-token100-overlap20-v10'
@@ -120,14 +121,24 @@ def worker(once=False):
     lock=FileLock(data_dir()/'vectors.lock')
     if not lock.acquire():return
     try:
+        cache = data_dir() / 'models'
+        model_files = cache.glob('models--Qdrant--paraphrase-multilingual-MiniLM-L12-v2-onnx-Q/snapshots/*/model_optimized.onnx')
+        has_model = any(file.is_file() and file.stat().st_size >= 235_000_000 and
+                        file.with_name('tokenizer.json').is_file() for file in model_files)
+        # Downloads can occupy both the temporary blob and final snapshot.
+        require_capacity(16_000_000 if has_model else 600_000_000)
         status('loading_model')
         from fastembed import TextEmbedding
         from tokenizers import Tokenizer
-        model=TextEmbedding(MODEL,cache_dir=str(data_dir()/'models'),threads=2)
+        model=TextEmbedding(MODEL,cache_dir=str(cache),threads=2)
         tokenizer=Tokenizer.from_str(model.model.tokenizer.to_str())
         tokenizer.no_truncation();tokenizer.no_padding()
         init_db()
+        last_storage_check = time.monotonic()
         while True:
+            if time.monotonic() - last_storage_check >= 30:
+                require_capacity(16_000_000)
+                last_storage_check = time.monotonic()
             from .experience import index_documents
             documents_processed=index_documents(model,tokenizer)
             count=build_batch(model,tokenizer)
@@ -135,6 +146,8 @@ def worker(once=False):
             status('ready')
             if once:break
             time.sleep(30)
+    except StorageBudgetExceeded as exc:
+        status('storage_blocked', message=str(exc))
     except Exception as exc:
         status('error',error_type=type(exc).__name__,
                message='로컬 분석 엔진을 준비하지 못했습니다. 설치 상태와 모델 다운로드 연결을 확인하세요.')

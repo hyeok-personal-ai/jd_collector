@@ -65,6 +65,7 @@ class EvidencePassages(list):
     def __init__(self):
         super().__init__()
         self.cache = {}
+        self.requirements = {}
 
 
 def document_passages(documents):
@@ -180,6 +181,11 @@ def assess_requirement(row, category, passages, candidate_facts=None):
             state, reason = 'mismatch', f'사용자가 확인한 백엔드 실무 경력 {confirmed_months}개월이 최소 {minimum}년에 못 미칩니다.'
             candidate_fact = candidate_facts
             evidence = []
+        elif (confirmed_months is not None and confirmed_months >= minimum * 12
+              and re.fullmatch(r'백엔드\s*(?:개발\s*)?(?:실무\s*)?경력\s*\d+\s*년\s*이상[.。]?', text.strip())):
+            state, reason = 'supported', f'확인한 백엔드 실무 경력 {confirmed_months}개월이 최소 {minimum}년을 충족합니다.'
+            candidate_fact = candidate_facts
+            evidence = []
         elif professional and len(values) == 1 and next(iter(values)) < minimum and confirmed_months is None:
             state, reason = 'mismatch', f'문서에 명시한 실무 경력이 공고의 최소 {minimum}년에 못 미칩니다.'
             evidence = [facts[0][1]]
@@ -257,16 +263,37 @@ def improvement(assessment, passages=None):
             'verification': '실제 경험·코드·측정 기록에 있는 내용만 사용하세요. 유사도는 사실 확인 수단이 아닙니다.'}
 
 
-def assess_analysis(analysis, documents, passages=None, candidate_facts=None):
+def assessment_guidance(rows, passages):
+    ordered = sorted(rows, key=lambda r: (r['category'] != 'required', r['state'] == 'supported'))
+    return [improvement(row, passages) for row in ordered]
+
+
+def cached_requirement(row, category, passages, candidate_facts):
+    if not isinstance(passages, EvidencePassages):
+        return assess_requirement(row, category, passages, candidate_facts)
+    facts = candidate_facts or {}
+    key = (category, row['text'], bool(row.get('non_required')),
+           facts.get('professional_months'), facts.get('updated_at'))
+    cached = passages.requirements.get(key)
+    if cached is None:
+        cached = assess_requirement(row, category, passages, candidate_facts)
+        if len(passages.requirements) < 6000:
+            passages.requirements[key] = cached
+        return cached
+    return {**cached, 'source': {name: row.get(name)
+                                 for name in ('text', 'start', 'end', 'source_url', 'provenance')}}
+
+
+def assess_analysis(analysis, documents, passages=None, candidate_facts=None, *, include_guidance=True):
     passages = document_passages(documents) if passages is None else passages
     rows, seen = [], set()
-    for category in ('required', 'preferred'):
-        for row in analysis['sections'][category]:
+    for category in ('required', 'duties', 'preferred'):
+        for row in analysis['sections'].get(category, []):
             normalized = re.sub(r'[\W_]+', '', row['text']).casefold()
             if (category, normalized) in seen:
                 continue
             seen.add((category, normalized))
-            rows.append(assess_requirement(row, category, passages, candidate_facts))
+            rows.append(cached_requirement(row, category, passages, candidate_facts))
     minimum = analysis['career']['min_years']
     # A title/listing may state years even when the requirements section omits it.
     if minimum and not any(YEAR.search(r['requirement']) for r in rows if r['category'] == 'required'):
@@ -289,12 +316,11 @@ def assess_analysis(analysis, documents, passages=None, candidate_facts=None):
         priority, reason = '먼저 지원', '필수 조건의 다수에 문서 근거가 있고 확인된 불일치가 없습니다. 미확인 조건은 지원 전 점검하세요.'
     else:
         priority, reason = '보완 후 지원', '필수 조건과 연결되는 구체적 설명·검증 근거를 먼저 보완하세요.'
-    ordered = sorted(rows, key=lambda r: (r['category'] != 'required', r['state'] == 'supported'))
     resume_supported = sum(r['state'] == 'supported' and any(e['kind'] == 'resume' for e in r['evidence']) for r in required)
     return {'method': VERSION, 'priority': priority, 'priority_reason': reason,
             'resume_supported': resume_supported,
             'quality_warnings': analysis.get('quality_warnings', []),
             'required_counts': {s: counts.get(s, 0) for s in ('supported', 'mismatch', 'unknown')},
-            'requirements': rows, 'guidance': [improvement(r, passages) for r in ordered],
+            'requirements': rows, 'guidance': assessment_guidance(rows, passages) if include_guidance else [],
             'missing_required_section': not bool(analysis['sections']['required']),
             'note': '선택 문서에 적힌 근거를 판정했습니다. 문서 미기재는 자격 불일치가 아니며, 채용 적합성·합격 확률을 계산하지 않습니다.'}

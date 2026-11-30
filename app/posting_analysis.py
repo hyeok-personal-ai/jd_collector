@@ -8,8 +8,9 @@ import re
 from datetime import date
 
 
-def quality_warnings(job, sections):
-    raw = plain_body(job)
+def quality_warnings(job, sections, *, raw=None):
+    if raw is None:
+        raw = plain_body(job)
     warnings = []
     if job.deadline_on:
         for match in re.finditer(r'[^\r\n]*(?:접수\s*기간|지원\s*기간|마감\s*일|접수\s*마감)[^\r\n]*', raw):
@@ -28,28 +29,35 @@ def quality_warnings(job, sections):
     return warnings
 
 
-def structured_analysis(job):
+def add_technology_evidence(job, analysis):
+    if 'technologies' not in analysis:
+        analysis['technologies'] = requirement_mentions(job, CATALOG, sections=analysis['sections'])
+    return analysis
+
+
+def structured_analysis(job, *, include_technologies=True):
     raw=plain_body(job)
-    sections=extract_sections(job)
-    label=label_job(job)
-    return {'job_id':job.id, 'title':job.title,'organization':job.organization,
+    sections=extract_sections(job, raw=raw)
+    lines=experience_lines(job, sections=sections)
+    label=label_job(job, lines=lines)
+    result = {'job_id':job.id, 'title':job.title,'organization':job.organization,
             'source_url':job.original_url,'sections':sections,
-            'technologies':requirement_mentions(job,list(CATALOG)),
             'career':{'level':label.career,'min_years':label.min_years,'max_years':label.max_years,
                       'reasons':label.reasons,
-                      'evidence':[line.strip() for line in [job.title,*experience_lines(job)]
+                      'evidence':[line.strip() for line in [job.title,*lines]
                                   if EXP_HINT.search(line) or JUNIOR.search(line) or SENIOR.search(line)]},
             'conditions':{'region':job.region,'employment_type':job.employment_type,
                           'deadline_on':str(job.deadline_on) if job.deadline_on else None,
                           'deadline_text':job.deadline_text,'source_status':job.source_status},
             'missing_sections':[k for k in ('duties','required','preferred','conditions') if not sections[k]],
-            'quality_warnings':quality_warnings(job,sections),
+            'quality_warnings':quality_warnings(job,sections,raw=raw),
             'method':'extractive_sections_v6',
             'provenance':{'content_hash':getattr(job,'content_hash',None),
                           'last_seen_at':str(getattr(job,'last_seen_at','') or ''),
                           'updated_at':str(getattr(job,'updated_at','') or ''),
                           'basis':'수집 원문. 마지막 수집 시각은 실시간 모집 상태 확인을 보장하지 않습니다.'},
             'note':'원문 구역·표현에서 추출했습니다. 미기재는 조건 없음이 아니며, 대안 조건은 원문 전체를 확인하세요.'}
+    return add_technology_evidence(job, result) if include_technologies else result
 
 
 def compare_postings(jobs):

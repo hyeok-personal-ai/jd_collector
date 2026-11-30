@@ -1,5 +1,6 @@
 import io
 import json
+import sqlite3
 import time
 
 import numpy as np
@@ -57,6 +58,19 @@ def test_confirmed_career_facts_are_optional_private_and_guarded(client):
     assert client.put('/api/candidate-facts',json={'professional_months':None},headers=HEADERS).json()['source']=='unknown'
 
 
+def test_document_storage_is_reported_and_reclaim_requires_write_guard(client):
+    baseline = client.get('/api/storage').json()
+    store = ExperienceStore()
+    saved = store.save('Synthetic', 'resume', 'General', TEXT)
+    current = client.get('/api/storage').json()
+    assert current['document_bytes'] > 0
+    assert current['document_bytes'] >= baseline['document_bytes']
+    assert client.post('/api/storage/reclaim-documents').status_code == 403
+    response = client.post('/api/storage/reclaim-documents', headers=HEADERS)
+    assert response.status_code == 200 and response.json()['reclaimed_bytes'] >= 0
+    assert store.get(saved['id'])['text'] == TEXT
+
+
 class Tokenizer:
     def encode(self, text, **kwargs):
         return type('Tokens', (), {'offsets':[(i,i+1) for i in range(len(text))]})()
@@ -67,6 +81,87 @@ class Model:
         for text in chunks:
             vector=np.zeros(DIM,dtype='<f4');vector[0]=1
             yield vector
+
+
+def test_shared_document_is_extracted_and_indexed_once_and_released_after_last_reference(tmp_path, monkeypatch):
+    from app import experience
+    from app import storage_budget
+
+    monkeypatch.setenv('RADAR_DATA_DIR', str(tmp_path))
+    store = ExperienceStore()
+    extracted = []
+    real_extract = experience.extract_document
+
+    def extract(filename, data):
+        extracted.append(filename)
+        return real_extract(filename, data)
+
+    monkeypatch.setattr(experience, 'extract_document', extract)
+    payload = (TEXT + '\n') * 200
+    original = tmp_path / 'original.txt'
+    original.write_bytes(payload.encode())
+    first = store.save('First', 'resume', 'Java', '', attachment=(original.name, original.read_bytes()))
+    second = store.save('Second', 'portfolio', 'Java', '', attachment=('copy.txt', original.read_bytes()))
+    assert extracted == ['original.txt'] and first['id'] != second['id']
+    assert index_documents(Model(), Tokenizer(), store) == 1
+    document_bytes = storage_budget.document_storage()['document_bytes']
+    assert store.get(second['id'])['status'] == 'ready'
+    assert store.save('Renamed', 'portfolio', 'Java', second['text'], document_id=second['id'])['status'] == 'ready'
+    assert index_documents(Model(), Tokenizer(), store) == 0
+    store.delete(first['id'])
+    assert store.get(second['id'])['text'] == second['text']
+    store.delete(second['id'])
+    store.reclaim_pages()
+    with store.connection() as db:
+        assert db.execute('SELECT count(*) FROM document_content').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM document_extractions').fetchone()[0] == 0
+    assert original.read_bytes() == payload.encode()
+    assert storage_budget.document_storage()['document_bytes'] < document_bytes
+    assert store.save('New', 'resume', 'Java', TEXT)['id'] > second['id']
+
+
+def test_legacy_document_migration_preserves_identity_facts_and_ready_vectors(tmp_path):
+    from app.experience import document_model_key
+
+    path = tmp_path / 'legacy.sqlite3'
+    connection = sqlite3.connect(path)
+    connection.executescript("""CREATE TABLE documents (
+        id INTEGER PRIMARY KEY,title TEXT,kind TEXT,variant TEXT,text TEXT,content_hash TEXT,
+        enabled INTEGER,created_at REAL,updated_at REAL,model TEXT,indexed_hash TEXT,chunks TEXT,vectors BLOB,error TEXT);
+        CREATE TABLE candidate_facts(id INTEGER PRIMARY KEY,professional_months INTEGER,updated_at REAL);
+        INSERT INTO candidate_facts VALUES (1,12,10);""")
+    vector = np.ones(DIM, dtype='<f4').tobytes()
+    connection.executemany('INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        (7, 'Ready', 'resume', 'Java', TEXT, 'digest', 1, 10, 11, document_model_key(), 'digest', json.dumps([TEXT]), vector, None),
+        (9, 'Pending', 'portfolio', 'Java', TEXT, 'digest', 0, 10, 12, None, None, None, None, None),
+    ])
+    connection.commit()
+    connection.close()
+
+    store = ExperienceStore(path)
+    assert [item['id'] for item in store.list()] == [7, 9]
+    assert store.get(9)['status'] == 'ready' and store.candidate_facts()['professional_months'] == 12
+    with store.connection() as db:
+        assert db.execute('SELECT count(*) FROM document_content').fetchone()[0] == 1
+        assert db.execute('SELECT vectors FROM document_content').fetchone()[0] == vector
+        assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+    assert ExperienceStore(path).get(7)['title'] == 'Ready'
+
+
+def test_storage_limit_keeps_document_pending_without_running_model(tmp_path, monkeypatch):
+    from app import storage_budget
+
+    store = ExperienceStore(tmp_path / 'docs.sqlite3')
+    row = store.save('Synthetic', 'resume', 'Java', TEXT)
+    monkeypatch.setattr(storage_budget, 'storage_status', lambda: {'available_bytes': 0})
+
+    class MustNotRun:
+        def embed(self, *args, **kwargs):
+            pytest.fail('Embedding must not start without storage')
+
+    with pytest.raises(storage_budget.StorageBudgetExceeded):
+        index_documents(MustNotRun(), Tokenizer(), store)
+    assert store.get(row['id'])['status'] == 'pending'
 
 
 def test_index_edit_race_and_errors_do_not_spin(tmp_path):
@@ -114,6 +209,54 @@ def test_recommendation_prefilters_closed_and_stale_embeddings(client):
         assert result['unindexed']==1
         assert job.id not in [item['job']['id'] for item in result['items']]
     finally:session.close()
+
+
+def test_document_evidence_beats_cosine_and_explicit_mismatch_is_excluded(client):
+    from datetime import date
+    from app import api
+    from app.database import Job, JobEmbedding, get_session
+    from sqlalchemy import select
+
+    store = ExperienceStore()
+    document = store.save('QA Java', 'resume', 'Java',
+        'Java로 결제 API를 구현했습니다. 동기 방식을 선택하고 실패 시 재시도를 테스트했습니다.')
+    duplicate = store.save('QA 복제', 'portfolio', 'Java', document['text'])
+    store.save_candidate_facts(0)
+    index_documents(Model(), Tokenizer(), store)
+    override = api.app.dependency_overrides[get_session]()
+    db = next(override)
+    try:
+        bodies = {
+            'a': ('자격요건\nKubernetes 운영 경험', 0, date(2090, 1, 1)),
+            'b': ('담당 업무\nJava API를 개발합니다.\n자격요건\nJava 개발 경험', 1, date(2090, 1, 2)),
+            'c': ('자격요건\n백엔드 실무 경력 5년 이상', 0, date(2090, 1, 1)),
+        }
+        for job in db.scalars(select(Job).where(Job.external_id.in_(bodies))):
+            job.body_text, axis, job.deadline_on = bodies[job.external_id]
+            vector = np.zeros(DIM, dtype='<f4')
+            vector[axis] = 1
+            db.add(JobEmbedding(job_id=job.id, content_hash=job.content_hash, model=MODEL_KEY,
+                vector=vector.tobytes(), chunks=[job.title, job.body_text],
+                chunk_vectors=np.stack([vector, vector]).tobytes()))
+        db.commit()
+        payload = {'document_ids': [document['id']], 'filters': {'it_only': False}}
+        ranked = client.post('/api/recommendations', json=payload, headers=HEADERS).json()
+        assert [item['job']['external_id'] for item in ranked['items']] == ['b', 'a']
+        assert ranked['excluded_ineligible'] == 1
+        best, tempting = ranked['items']
+        assert best['fit']['score'] > tempting['fit']['score']
+        assert best['similarity'] < tempting['similarity']
+        assert '검증 근거' in best['fit']['evidence'][0]['signals']
+        both = client.post('/api/recommendations', json={**payload, 'document_ids':
+            [document['id'], duplicate['id']]}, headers=HEADERS).json()
+        assert both['items'][0]['fit']['score'] == best['fit']['score']
+        by_date = client.post('/api/recommendations', json={**payload, 'sort': 'deadline'}, headers=HEADERS).json()
+        assert [item['job']['external_id'] for item in by_date['items']] == ['a', 'b']
+        report = client.post('/api/reports', json={'kind': 'position', 'format': 'json',
+            'ids': [best['job']['id']], 'document_ids': [document['id']]}, headers=HEADERS).json()
+        assert report['items'][0]['personal_assessments'][0]['fit'] == best['fit']
+    finally:
+        override.close()
 
 
 def test_report_escapes_untrusted_source_and_pdf_korean():

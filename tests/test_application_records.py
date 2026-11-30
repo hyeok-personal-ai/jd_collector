@@ -1,7 +1,52 @@
 import csv
 import io
+from datetime import datetime, time, timedelta, timezone
 
 from test_skill_matching import client
+
+
+def test_tracker_retains_submission_version_and_distinguishes_outcomes(client, tmp_path, monkeypatch):
+    from app import api, experience
+    from app.database import Job, get_session
+    from app.deadline_policy import today_kst
+
+    store = experience.ExperienceStore(tmp_path / 'tracker-documents.db')
+    monkeypatch.setattr(experience, 'ExperienceStore', lambda: store)
+    resume = store.save('제출 당시 이름', 'resume', 'Node', 'Synthetic evidence ' * 10)
+    deadline = today_kst() + timedelta(days=1)
+    interview = datetime.combine(deadline - timedelta(days=1), time(18), timezone.utc)
+    jobs = client.get('/api/jobs').json()['items']
+    target = next(j for j in jobs if j['source_status'] == 'closed')
+    open_job = next(j for j in jobs if j['source_status'] != 'closed')
+    session = api.app.dependency_overrides[get_session]()
+    db = next(session)
+    try:
+        db.get(Job, open_job['id']).deadline_on = deadline
+        db.commit()
+    finally:
+        session.close()
+    headers = {'X-Radar-Request': '1'}
+    url = f"/api/jobs/{target['id']}/application"
+    body = {'status': 'interview', 'applied_on': today_kst().isoformat(), 'interview_at': interview.isoformat(),
+            'screening_result': 'passed', 'interview_result': 'pending', 'resume_id': resume['id']}
+    assert client.put(url, json={**body, 'portfolio_id': resume['id']}, headers=headers).status_code == 422
+    result = client.put(url, json=body, headers=headers)
+    assert result.status_code == 200
+    assert result.json()['tracking']['interview_at'] == deadline.isoformat() + 'T03:00:00+09:00'
+    store.delete(resume['id'])
+    assert client.put(url, json={'status': 'interview', 'note': 'updated'}, headers=headers).status_code == 200
+    stored = client.get(url).json()['tracking']
+    assert stored['resume']['title'] == '제출 당시 이름' and 'text' not in stored['resume']
+    assert client.put(f"/api/jobs/{open_job['id']}/application", json={'status': 'planned'}, headers=headers).status_code == 200
+
+    data = client.get('/api/application-tracker', params={'month': deadline.isoformat()[:7]}).json()
+    assert {(event['job_id'], event['kind']) for event in data['reminders']} == {
+        (target['id'], 'interview'), (open_job['id'], 'deadline')}
+    assert data['totals'] == {'applied': 1, 'results': 1, 'passed': 1,
+                              'screening_passed': 1, 'interview_passed': 0, 'offers': 0}
+    assert data['by_version'][0]['title'] == '제출 당시 이름'
+    assert any(row['job_id'] == target['id'] and row['closed'] for row in data['records'])
+    assert client.get('/api/application-tracker?month=2026-24').status_code == 422
 
 
 def test_records_survive_closed_posting_and_filters_match_export_and_analysis(client):

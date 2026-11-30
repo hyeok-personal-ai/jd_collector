@@ -108,11 +108,21 @@
 #reportDownloads .result-menu-items{width:150px}
 #reportDownloads summary{border:1px solid var(--line);padding:9px 12px}
 #reportStatus:empty,#recommendationStatus:empty,#applicationMessage:empty{display:none}
+.tracking-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.6rem;margin:.8rem 0}
+.tracking-fields label{display:grid;gap:.25rem}
+.tracking-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:.2rem;text-align:center;margin:.6rem 0}
+.tracking-calendar button{min-width:0;padding:.3rem .1rem;min-height:2.5rem;width:100%}
+.tracking-calendar button.has-events{background:var(--accent);color:white}
+.tracking-calendar button[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+.tracking-calendar small{display:block}
+.tracking-list{padding-left:1.3rem;overflow-wrap:anywhere}
+.tracking-list li+li{margin-top:.35rem}
+.tracking-list button{max-width:100%;text-align:left;white-space:normal}
 </style>
 </head>
 <body>
 <a class="skip-link" href="#jobs">공고 목록으로 건너뛰기</a>
-<header><div class="wrap app-header"><div class="brand"><span class="brand-mark" aria-hidden="true">R</span><strong>Recruit Radar</strong></div><div class="header-actions"><button id="openExperience">내 문서·추천</button><button id="openCollection">수집 관리</button></div></div></header>
+<header><div class="wrap app-header"><div class="brand"><span class="brand-mark" aria-hidden="true">R</span><strong>Recruit Radar</strong></div><div class="header-actions"><button id="openExperience">내 문서·추천</button><button id="openApplications">지원 관리</button><button id="openCollection">수집 관리</button></div></div></header>
 <main class="wrap">
 <p id="globalNotice" role="status" aria-live="polite" class="small-note"></p><div class="page-heading"><div><h1>공고 탐색</h1></div><span id="collectionBadge" class="status-chip">수집 상태 확인 중</span></div>
 <dialog id="collectionSettings" aria-labelledby="collectionHeading"><div class="dialog-toolbar"><h2 id="collectionHeading">수집 관리</h2><button type="button" id="closeCollection">닫기</button></div>
@@ -121,6 +131,8 @@
     <div class="action-row"><button id="collectNow" class="primary">수집 시작</button><button id="stopQueue">수집 일시정지</button><button id="backupNow">데이터 백업</button><button id="collectAll">기업 전체 점검</button><button id="retryFailed">실패 출처 재시도</button><a href="/api/export.csv" class="button-link">CSV 내려받기</a></div>
     <form id="settingsForm" class="action-row"><label class="toggle"><input id="autoCollect" type="checkbox">자동 수집</label><label>주기 <select id="intervalHours"><option value="6">6시간</option><option value="12">12시간</option><option value="24">24시간</option><option value="48">48시간</option></select></label><label>한 번에 상세 확인 <input id="maxItems" type="number" min="1" max="1000" value="100" style="width:90px">건</label><button>설정 저장</button></form>
     <p class="small-note" id="controlMessage" role="status"></p>
+    <p class="small-note" id="storageStatus" role="status"></p>
+    <button id="reclaimDocumentStorage" hidden>문서 저장 공간 회수</button><p class="small-note" id="reclaimStorageStatus" role="status"></p>
     <details><summary>최근 수집 기록</summary><div id="taskHistory" class="verification-list"></div></details>
   </section>
   <section class="verification-panel" aria-label="직행·인디스워크 수집"><h2>직행 · 인디스워크 우선 수집</h2><p class="small-note">진행 중 공고를 먼저 수집합니다.</p><div class="action-row"><button id="collectAggregates" class="primary">두 사이트 수집 시작</button><button id="showZighang">직행 공고 보기</button><button id="showInthiswork">인디스워크 공고 보기</button></div><div class="action-row"><label>직행 수집 범위 <select id="zighangMode"><option value="development">개발 후보만</option><option value="all">전체 직무 사이트맵</option></select></label><button id="saveZighangMode">범위 적용</button></div><details><summary>직행 개발 공고 링크 추가</summary><p class="small-note">공개 공고 주소를 한 줄에 하나씩 붙여넣으세요.</p><textarea id="zighangLinks" rows="4" style="width:100%" aria-label="직행 개발 공고 주소"></textarea><button id="addZighangLinks">개발 후보 추가</button></details><div class="small-note" id="cloudStatus">클라우드 연결 확인 중…</div><button id="syncCloud" style="width:auto">클라우드 공고 가져오기</button><div id="aggregateStatus" class="verification-list">진행 현황 확인 중…</div></section>
@@ -204,7 +216,26 @@
   </section>
 </details>
 </main>
-<dialog id="detailDialog" aria-labelledby="detailTitle"><button id="closeDetail" style="width:auto;float:right">닫기</button><h2 id="detailTitle"></h2><p id="detailMeta" class="small-note"></p><div id="detailLinks" class="action-row"></div><p id="detailQuality" class="small-note task-error"></p><details class="verification-panel" id="applicationPanel"><summary>나의 지원 기록 <span id="applicationStatusSummary" class="count-label"></span></summary><div class="disclosure-body"><label for="applicationStatus">지원 상태</label><select id="applicationStatus"></select><label for="applicationNote">메모 (이 PC에만 보관)</label><textarea id="applicationNote" maxlength="5000" rows="4" style="width:100%"></textarea><button id="saveApplication">지원 기록 저장</button><p id="applicationMessage" role="status"></p></div></details><section class="verification-panel" aria-label="공고 상세 분석"><div class="detail-section-head"><h3>공고 분석</h3><button id="postingReport" class="primary">회사·포지션 리포트</button></div><div id="postingAnalysis" role="status"></div></section><details class="verification-panel"><summary>유사 공고·중복 확인</summary><div class="action-row"><button id="findSimilar">유사 공고 찾기</button><button id="findDuplicates">중복 후보 확인</button></div><div id="relatedPostings" role="status"></div></details><details><summary>수집한 원문 전체 보기</summary><div id="detailBody" class="detail-body"></div></details></dialog>
+<dialog id="applicationTracker" aria-labelledby="trackerTitle">
+<div class="detail-section-head"><h2 id="trackerTitle">지원 관리</h2><button id="closeApplicationTracker">닫기</button></div>
+<p id="trackerStatus" role="status" class="small-note"></p>
+<section><h3>다가오는 마감·면접</h3><ul id="trackerReminders" class="tracking-list"></ul></section>
+<section><div class="detail-section-head"><h3>지원 캘린더</h3><label>기준 월 <input id="trackerMonth" type="month"></label></div>
+<div id="trackerCalendar" class="tracking-calendar" aria-label="지원 캘린더"></div>
+<h4 id="trackerDayTitle">월간 일정</h4><ul id="trackerEvents" class="tracking-list"></ul></section>
+<section><h3>지원 결과</h3><p id="trackerTotals"></p>
+<details><summary>직무별</summary><ul id="trackerRoles" class="tracking-list"></ul></details>
+<details><summary>제출 문서 버전별</summary><ul id="trackerVersions" class="tracking-list"></ul></details></section>
+<section><h3>지원 기록</h3><ul id="trackerHistory" class="tracking-list"></ul></section>
+</dialog>
+<dialog id="detailDialog" aria-labelledby="detailTitle"><button id="closeDetail" style="width:auto;float:right">닫기</button><h2 id="detailTitle"></h2><p id="detailMeta" class="small-note"></p><div id="detailLinks" class="action-row"></div><p id="detailQuality" class="small-note task-error"></p><details class="verification-panel" id="applicationPanel"><summary>나의 지원 기록 <span id="applicationStatusSummary" class="count-label"></span></summary><div class="disclosure-body"><label for="applicationStatus">지원 상태</label><select id="applicationStatus"></select><label for="applicationNote">메모 (이 PC에만 보관)</label><textarea id="applicationNote" maxlength="5000" rows="4" style="width:100%"></textarea><div class="tracking-fields">
+<label>지원일<input type="date" id="trackingAppliedOn"></label>
+<label>면접 일정 (한국 시간)<input type="datetime-local" id="trackingInterviewAt"></label>
+<label>서류 결과<select id="trackingScreening"><option value="">미기록</option><option value="pending">대기</option><option value="passed">통과</option><option value="rejected">탈락</option></select></label>
+<label>면접 결과<select id="trackingInterview"><option value="">미기록</option><option value="pending">대기</option><option value="passed">통과</option><option value="rejected">탈락</option></select></label>
+<label>제출한 이력서<select id="trackingResume"></select></label>
+<label>제출한 포트폴리오<select id="trackingPortfolio"></select></label>
+</div><p id="trackingDocumentsStatus" class="small-note" role="status"></p><button id="saveApplication">지원 기록 저장</button><p id="applicationMessage" role="status"></p></div></details><section class="verification-panel" aria-label="공고 상세 분석"><div class="detail-section-head"><h3>공고 분석</h3><button id="postingReport" class="primary">회사·포지션 리포트</button></div><div id="postingAnalysis" role="status"></div></section><details class="verification-panel"><summary>유사 공고·중복 확인</summary><div class="action-row"><button id="findSimilar">유사 공고 찾기</button><button id="findDuplicates">중복 후보 확인</button></div><div id="relatedPostings" role="status"></div></details><details><summary>수집한 원문 전체 보기</summary><div id="detailBody" class="detail-body"></div></details></dialog>
 <dialog id="compareDialog" aria-labelledby="compareTitle"><button id="closeComparison" style="width:auto;float:right">닫기</button><h2 id="compareTitle">공고 비교</h2><button id="comparisonReport">비교 리포트</button><div id="comparisonResult"></div></dialog>
 
 <dialog id="experienceDialog" aria-labelledby="experienceTitle">
@@ -219,10 +250,28 @@
  <label class="wide">문서 내용<textarea id="documentText" maxlength="120000" rows="9"></textarea></label>
  <div class="action-row wide"><button class="primary" type="submit">문서 저장</button><button type="button" id="newDocument">새 문서 작성</button></div></form></details>
  <details id="documentSelection" open><summary id="documentSelectionTitle">비교 문서 선택</summary><p id="documentStatus" role="status"></p><button id="firstDocument" class="primary" hidden>첫 문서 추가</button><div id="documentList"></div></details>
+ <details id="documentCombination"><summary>이력서와 포트폴리오 조합 비교</summary>
+  <div class="action-row">
+   <label>A 이력서<select id="pairResumeA"></select></label>
+   <label>A 포트폴리오<select id="pairPortfolioA"></select></label>
+   <label>B 이력서<select id="pairResumeB"></select></label>
+   <label>B 포트폴리오<select id="pairPortfolioB"></select></label>
+   <button id="compareCombinations" type="button">두 조합 비교</button>
+  </div>
+ </details>
  <div class="action-row"><button id="refreshDocuments">상태 새로고침</button><button id="selectAllVariants">모든 유형 선택</button><button id="compareVariants" class="primary">문서 유형 비교</button><button id="recommendDocuments">공고 추천</button><button id="recommendationReport" disabled>추천 리포트</button></div>
- <p id="recommendationFilters" class="filter-notice"></p><p id="recommendationStatus" role="status"></p><div id="recommendationResults"></div>
+ <p id="recommendationFilters" class="filter-notice"></p>
+ <label class="filter-field">추천 정렬<select id="recommendationSort"><option value="fit">적합도순</option><option value="deadline">마감일 빠른순</option></select></label>
+ <p id="recommendationStatus" role="status"></p><div id="recommendationResults"></div>
 </dialog>
-<dialog id="reportDialog" aria-labelledby="reportTitle"><div class="dialog-toolbar"><h2 id="reportTitle">리포트</h2><details id="reportDownloads" class="result-menu"><summary>저장 형식</summary><div class="result-menu-items"><button id="reportPdf">PDF</button><button id="reportMarkdown">Markdown</button><button id="reportHtml">HTML</button><button id="reportJson" hidden>JSON</button></div></details><button id="closeReport">닫기</button></div><form id="reportOptions" class="report-options action-row" hidden><label for="reportDocumentVariant">개인 적합도</label><select id="reportDocumentVariant"></select><button type="submit">미리보기에 반영</button></form><p id="reportStatus" role="status"></p><iframe id="reportFrame" class="report-frame" title="리포트 미리보기" sandbox=""></iframe></dialog>
+<dialog id="reportDialog" aria-labelledby="reportTitle"><div class="dialog-toolbar"><h2 id="reportTitle">리포트</h2><details id="reportDownloads" class="result-menu"><summary>저장 형식</summary><div class="result-menu-items"><button id="reportPdf">PDF</button><button id="reportMarkdown">Markdown</button><button id="reportHtml">HTML</button><button id="reportJson" hidden>JSON</button></div></details><button id="closeReport">닫기</button></div>
+<form id="reportOptions" class="report-options action-row" hidden>
+  <label>개인 적합도<select id="reportDocumentVariant" aria-label="개인 적합도"></select></label>
+  <label>이력서<select id="reportResume" aria-label="이력서"></select></label>
+  <label>포트폴리오<select id="reportPortfolio" aria-label="포트폴리오"></select></label>
+  <button type="submit">미리보기에 반영</button>
+</form>
+<p id="reportStatus" role="status"></p><iframe id="reportFrame" class="report-frame" title="리포트 미리보기" sandbox=""></iframe></dialog>
 
 <script>
 const form=document.querySelector('#search'), list=document.querySelector('#jobs');
@@ -270,7 +319,41 @@ function render(items){
 function resetFilters(){form.reset();form.elements.skills.value='';document.querySelector('#openOnly').checked=true;document.querySelector('#bookmarkedOnly').checked=false;page=1;load()}
 document.querySelector('#resetFilters').onclick=resetFilters;
 const collectionDialog=document.querySelector('#collectionSettings');
-document.querySelector('#openCollection').onclick=()=>collectionDialog.showModal();
+document.querySelector('#openCollection').onclick=()=>{
+  collectionDialog.showModal();
+  refreshStorage();
+};
+async function refreshStorage(){
+  const node=document.querySelector('#storageStatus');
+  const reclaim=document.querySelector('#reclaimDocumentStorage');
+  node.textContent='디스크 사용량 확인 중…';
+  try{
+    const response=await fetch('/api/storage');
+    if(!response.ok)throw Error();
+    const storage=await response.json();
+    const format=bytes=>(bytes/1000000000).toLocaleString('ko-KR',{maximumFractionDigits:2})+' GB';
+    node.textContent='디스크 '+format(storage.used_bytes)+' / '+format(storage.limit_bytes)
+      +' · 추가 사용 가능 '+format(storage.available_bytes);
+    reclaim.hidden=!storage.document_reclaimable_bytes;
+    if(Number.isFinite(storage.document_bytes)){
+      node.textContent+=' · 문서 저장소 '+formatDocumentStorage(storage.document_bytes)
+        +' · 회수 가능 '+formatDocumentStorage(storage.document_reclaimable_bytes);
+    }
+  }catch{reclaim.hidden=true;node.textContent='디스크 사용량을 확인하지 못했습니다.';}
+}
+const formatDocumentStorage=bytes=>bytes>=1_000_000
+  ?(bytes/1_000_000).toLocaleString('ko-KR',{maximumFractionDigits:2})+' MB'
+  :(bytes/1_000).toLocaleString('ko-KR',{maximumFractionDigits:1})+' KB';
+document.querySelector('#reclaimDocumentStorage').onclick=async event=>{
+  const button=event.currentTarget,status=document.querySelector('#reclaimStorageStatus');
+  button.disabled=true;
+  try{
+    const data=await write('/api/storage/reclaim-documents','POST');
+    status.textContent=formatDocumentStorage(data.reclaimed_bytes)+'를 회수했습니다.';
+    await refreshStorage();
+  }catch(error){status.textContent=error.message}
+  finally{button.disabled=false}
+};
 document.querySelector('#closeCollection').onclick=()=>collectionDialog.close();
 for(const id of ['showZighang','showInthiswork']){
   document.querySelector('#'+id).addEventListener('click',()=>collectionDialog.close());
@@ -504,9 +587,151 @@ async function queue(keys=null,failed=false){try{const r=await write('/api/colle
 async function refreshTargets(){const r=await fetch('/api/targets');if(!r.ok)throw Error('출처 조회 실패');targetRows=(await r.json()).items;await loadCompanies()}
 async function refreshControl(initial=false){try{await refreshVectorStatus();await refreshCloud();await refreshAggregates();const r=await fetch('/api/control');if(!r.ok)throw Error('수집 상태 조회 실패');const d=await r.json();document.querySelector('#collectionBadge').textContent=d.settings.auto_collect?'자동 수집 켜짐':'수집 일시정지';if(document.querySelector('#controlMessage').textContent==='Failed to fetch')message('');document.querySelector('#workerStatus').textContent=d.worker_online?(d.settings.auto_collect?'수집 엔진 실행 중 · 이 PC에서 자동으로 수집합니다.':'수집 엔진 대기 중 · 자동 수집이 일시정지되어 있습니다.'):'수집 엔진이 꺼져 있습니다. start.ps1로 앱을 실행하세요.';document.querySelector('#queueStatus').textContent='대기 '+(d.counts.queued||0)+' · 진행 '+(d.counts.running||0);if(initial){document.querySelector('#autoCollect').checked=d.settings.auto_collect;document.querySelector('#intervalHours').value=d.settings.interval_hours;document.querySelector('#maxItems').value=d.settings.max_items}const box=document.querySelector('#taskHistory');box.replaceChildren();for(const t of d.recent.slice(0,10)){const row=el('div',null,'verification-row');row.append(el('span',t.target_key),el('span',statusName(t.status)));if(t.error)row.append(el('span',t.error,'small-note task-error'));box.append(row)}const finished=d.recent.filter(t=>t.finished_at).map(t=>t.id+':'+t.status).join(',');if(finished!==lastFinished){lastFinished=finished;await refreshTargets();await load();await loadQa()}}catch(e){message(e.message)}}
 let detailJobId=null,detailSequence=0;
-async function showDetail(id){const sequence=++detailSequence;try{const r=await fetch('/api/jobs/'+id);if(!r.ok)throw Error('상세 조회 실패');const j=await r.json();const ar=await fetch('/api/jobs/'+id+'/application');if(!ar.ok)throw Error('지원 기록 조회 실패');const application=await ar.json();if(sequence!==detailSequence)return;detailJobId=id;document.querySelector('#applicationPanel').open=false;document.querySelector('#applicationStatusSummary').textContent=applicationNames[application.status]||'기록 없음';document.querySelector('#applicationStatus').value=application.status;document.querySelector('#applicationNote').value=application.note;document.querySelector('#applicationMessage').textContent='';document.querySelector('#detailTitle').textContent=displayTitle(j);document.querySelector('#detailTitle').title=j.title;document.querySelector('#detailMeta').textContent=[j.organization,j.region,j.deadline_on?'마감 '+j.deadline_on:(j.deadline_text||'마감일 미확인')].filter(Boolean).join(' · ');const detailLinks=document.querySelector('#detailLinks');detailLinks.replaceChildren();for(const [text,url] of [['공고 원문 ↗',j.original_url],['지원 페이지 ↗',j.apply_url]]){if(!url||safeUrl(url)==='#')continue;const a=el('a',text,'button-link');a.href=safeUrl(url);a.target='_blank';a.rel='noopener noreferrer';detailLinks.append(a)}const warnings=[];if(j.source_status==='closed')warnings.push('마감 확인된 공고입니다.');if(j.deadline_on&&j.posted_on&&j.deadline_on<j.posted_on)warnings.push('게시일보다 마감일이 앞섭니다. 원본 날짜를 확인하세요.');if(!j.body_text)warnings.push('본문이 제공되지 않은 공고입니다. 원문을 확인하세요.');document.querySelector('#detailQuality').textContent=warnings.join(' ');document.querySelector('#detailBody').textContent=j.body_text||'원문 링크에서 상세 내용을 확인하세요.';let links=document.querySelector('#detailAttachments');if(!links){links=el('div');links.id='detailAttachments';document.querySelector('#detailBody').after(links)}links.replaceChildren();for(const a of j.attachments||[]){if(safeUrl(a.url)==='#')continue;const link=el('a',a.name||'공고 첨부');link.href=safeUrl(a.url);link.target='_blank';link.rel='noopener noreferrer';link.style.display='block';links.append(link)}if(!document.querySelector('#detailDialog').open)document.querySelector('#detailDialog').showModal();document.querySelector('#detailDialog').scrollTop=0;document.querySelector('#relatedPostings').replaceChildren();loadPostingAnalysis(id,sequence)}catch(e){message(e.message)}}
+const trackingScalars={
+  applied_on:'#trackingAppliedOn',interview_at:'#trackingInterviewAt',
+  screening_result:'#trackingScreening',interview_result:'#trackingInterview',
+};
+const trackingDocuments={resume:'#trackingResume',portfolio:'#trackingPortfolio'};
+let trackingInitial={}, trackingDocumentRequest=0;
+function trackingOption(label,value){
+  const option=el('option',label);option.value=value;return option;
+}
+function renderTrackingFields(tracking){
+  trackingDocumentRequest++;
+  trackingInitial=tracking;
+  for(const [key,selector] of Object.entries(trackingScalars)){
+    const value=tracking[key]||'';
+    document.querySelector(selector).value=key==='interview_at'?value.slice(0,16):value;
+  }
+  for(const [kind,selector] of Object.entries(trackingDocuments)){
+    const item=tracking[kind],select=document.querySelector(selector);
+    select.replaceChildren(trackingOption(item?'저장된 버전 · '+item.title:'선택 안 함',''));
+    if(item)select.append(trackingOption('제출 버전 지우기','clear'));
+  }
+  document.querySelector('#trackingDocumentsStatus').textContent='';
+}
+async function loadTrackingDocuments(){
+  const request=++trackingDocumentRequest,status=document.querySelector('#trackingDocumentsStatus');
+  try{
+    const response=await fetch('/api/documents');
+    if(!response.ok)throw Error('제출용 문서 목록을 불러오지 못했습니다.');
+    const {items}=await response.json();
+    if(request!==trackingDocumentRequest)return;
+    for(const [kind,selector] of Object.entries(trackingDocuments)){
+      const select=document.querySelector(selector),value=select.value;
+      for(const option of [...select.options])if(/^\d+$/.test(option.value))option.remove();
+      for(const item of items.filter(item=>item.kind===kind)){
+        select.append(trackingOption(item.title+(item.variant?' · '+item.variant:''),String(item.id)));
+      }
+      select.value=[...select.options].some(option=>option.value===value)?value:'';
+    }
+  }catch(error){if(request===trackingDocumentRequest)status.textContent=error.message}
+}
+function trackingPayload(){
+  const payload={};
+  for(const [key,selector] of Object.entries(trackingScalars)){
+    const value=document.querySelector(selector).value;
+    const previous=trackingInitial[key]||'';
+    if(value===(key==='interview_at'?previous.slice(0,16):previous))continue;
+    payload[key]=value?(key==='interview_at'?value+'+09:00':value):null;
+  }
+  for(const [kind,selector] of Object.entries(trackingDocuments)){
+    const value=document.querySelector(selector).value;
+    if(value)payload[kind+'_id']=value==='clear'?null:Number(value);
+  }
+  return payload;
+}
+document.querySelector('#applicationPanel').addEventListener('toggle',event=>{
+  if(event.target.open)loadTrackingDocuments();
+});
+const trackerDialog=document.querySelector('#applicationTracker');
+const trackerMonth=document.querySelector('#trackerMonth');
+const trackerEventNames={deadline:'마감',submitted:'지원',interview:'면접'};
+const trackerResultNames={passed:'통과',rejected:'탈락',pending:'대기'};
+let trackerRequest=0;
+function trackerJob(item,label){
+  const title=[item.organization,item.title].filter(Boolean).join(' · ');
+  if(!item.available)return el('span',label+' '+title+' · 보관 기록');
+  const button=el('button',label+' '+title);
+  button.type='button';
+  button.onclick=async()=>{
+    trackerDialog.close();
+    await showDetail(item.job_id);
+    if(detailJobId===item.job_id)document.querySelector('#applicationPanel').open=true;
+  };
+  return button;
+}
+function trackerList(selector,items,render,empty){
+  const list=document.querySelector(selector);list.replaceChildren();
+  for(const item of items){const row=el('li');row.append(render(item));list.append(row)}
+  if(!items.length)list.append(el('li',empty,'small-note'));
+}
+function trackerCounts(row){
+  return '지원 '+row.applied+' · 결과 확인 '+row.results+' · 통과 '+row.passed
+    +' (서류 '+row.screening_passed+' · 면접 '+row.interview_passed+' · 오퍼 '+row.offers+')';
+}
+function renderTracker(data){
+  trackerMonth.value=data.month;
+  const eventButton=item=>trackerJob(item,[item.day,item.time,trackerEventNames[item.kind]].filter(Boolean).join(' '));
+  trackerList('#trackerReminders',data.reminders,eventButton,'오늘부터 7일 뒤까지 예정된 마감·면접이 없습니다.');
+  const calendar=document.querySelector('#trackerCalendar');
+  calendar.replaceChildren(...[...'일월화수목금토'].map(day=>el('strong',day)));
+  const month=Number(data.month.slice(5));
+  const first=new Date(data.month+'-01T00:00:00Z');
+  const last=new Date(first);
+  last.setUTCMonth(month,0);
+  for(let i=0;i<first.getUTCDay();i++)calendar.append(el('span'));
+  let selected='';
+  const dayButtons=[];
+  function renderDay(){
+    document.querySelector('#trackerDayTitle').textContent=selected?selected+' 일정':'월간 일정';
+    trackerList('#trackerEvents',data.events.filter(item=>!selected||item.day===selected),eventButton,'등록된 일정이 없습니다.');
+    for(const button of dayButtons)button.setAttribute('aria-pressed',String(selected===button.dataset.day));
+  }
+  for(let day=1;day<=last.getUTCDate();day++){
+    const key=data.month+'-'+String(day).padStart(2,'0');
+    const count=data.events.filter(item=>item.day===key).length;
+    const button=el('button',day,count?'has-events':undefined);
+    button.dataset.day=key;
+    button.setAttribute('aria-label',key+' 일정 '+count+'건');
+    if(data.today===key)button.setAttribute('aria-current','date');
+    if(count)button.append(el('small',count+'건'));
+    button.onclick=()=>{selected=selected===key?'':key;renderDay()};
+    calendar.append(button);dayButtons.push(button);
+  }
+  renderDay();
+  document.querySelector('#trackerTotals').textContent=trackerCounts(data.totals);
+  trackerList('#trackerRoles',data.by_role,row=>el('span',row.role+' · '+trackerCounts(row)),'집계할 지원이 없습니다.');
+  trackerList('#trackerVersions',data.by_version,row=>el('span',
+    (row.kind==='resume'?'이력서':'포트폴리오')+' · '+row.title+(row.variant?' · '+row.variant:'')+
+    ' ('+row.fingerprint.slice(0,6)+') · '+trackerCounts(row)),'제출 문서 버전을 기록하면 집계합니다.');
+  trackerList('#trackerHistory',data.records,item=>{
+    const row=el('div');
+    row.append(trackerJob(item,item.closed?'마감':applicationNames[item.status]));
+    const details=[item.applied_on,item.screening_result&&'서류 '+trackerResultNames[item.screening_result],
+      item.interview_result&&'면접 '+trackerResultNames[item.interview_result]].filter(Boolean);
+    if(details.length)row.append(el('div',details.join(' · '),'small-note'));
+    return row;
+  },'기록한 지원이 없습니다.');
+}
+async function loadTracker(month){
+  const request=++trackerRequest,status=document.querySelector('#trackerStatus');
+  status.textContent='지원 기록을 불러오는 중입니다.';
+  try{
+    const response=await fetch('/api/application-tracker'+(month?'?month='+encodeURIComponent(month):''));
+    if(!response.ok)throw Error(response.status===404?'서버 업데이트 후 지원 관리를 사용할 수 있습니다.':'PC에 연결되면 지원 기록을 불러올 수 있습니다.');
+    const data=await response.json();
+    if(request===trackerRequest){renderTracker(data);status.textContent=''}
+  }catch(error){if(request===trackerRequest)status.textContent=error.message}
+}
+document.querySelector('#openApplications').onclick=()=>{
+  trackerDialog.showModal();loadTracker(trackerMonth.value);
+};
+document.querySelector('#closeApplicationTracker').onclick=()=>trackerDialog.close();
+trackerMonth.onchange=()=>loadTracker(trackerMonth.value);
+async function showDetail(id){const sequence=++detailSequence;try{const r=await fetch('/api/jobs/'+id);if(!r.ok)throw Error('상세 조회 실패');const j=await r.json();const ar=await fetch('/api/jobs/'+id+'/application');if(!ar.ok)throw Error('지원 기록 조회 실패');const application=await ar.json();if(sequence!==detailSequence)return;detailJobId=id;document.querySelector('#applicationPanel').open=false;document.querySelector('#applicationStatusSummary').textContent=applicationNames[application.status]||'기록 없음';document.querySelector('#applicationStatus').value=application.status;document.querySelector('#applicationNote').value=application.note;renderTrackingFields(application.tracking||{});document.querySelector('#applicationMessage').textContent='';document.querySelector('#detailTitle').textContent=displayTitle(j);document.querySelector('#detailTitle').title=j.title;document.querySelector('#detailMeta').textContent=[j.organization,j.region,j.deadline_on?'마감 '+j.deadline_on:(j.deadline_text||'마감일 미확인')].filter(Boolean).join(' · ');const detailLinks=document.querySelector('#detailLinks');detailLinks.replaceChildren();for(const [text,url] of [['공고 원문 ↗',j.original_url],['지원 페이지 ↗',j.apply_url]]){if(!url||safeUrl(url)==='#')continue;const a=el('a',text,'button-link');a.href=safeUrl(url);a.target='_blank';a.rel='noopener noreferrer';detailLinks.append(a)}const warnings=[];if(j.source_status==='closed')warnings.push('마감 확인된 공고입니다.');if(j.deadline_on&&j.posted_on&&j.deadline_on<j.posted_on)warnings.push('게시일보다 마감일이 앞섭니다. 원본 날짜를 확인하세요.');if(!j.body_text)warnings.push('본문이 제공되지 않은 공고입니다. 원문을 확인하세요.');document.querySelector('#detailQuality').textContent=warnings.join(' ');document.querySelector('#detailBody').textContent=j.body_text||'원문 링크에서 상세 내용을 확인하세요.';let links=document.querySelector('#detailAttachments');if(!links){links=el('div');links.id='detailAttachments';document.querySelector('#detailBody').after(links)}links.replaceChildren();for(const a of j.attachments||[]){if(safeUrl(a.url)==='#')continue;const link=el('a',a.name||'공고 첨부');link.href=safeUrl(a.url);link.target='_blank';link.rel='noopener noreferrer';link.style.display='block';links.append(link)}if(!document.querySelector('#detailDialog').open)document.querySelector('#detailDialog').showModal();document.querySelector('#detailDialog').scrollTop=0;document.querySelector('#relatedPostings').replaceChildren();loadPostingAnalysis(id,sequence)}catch(e){message(e.message)}}
 for(const [value,label] of Object.entries(applicationNames)){const option=el('option',label);option.value=value;document.querySelector('#applicationStatus').append(option)}
-document.querySelector('#saveApplication').onclick=async()=>{const id=detailJobId,b=document.querySelector('#saveApplication');b.disabled=true;try{await write('/api/jobs/'+id+'/application','PUT',{status:document.querySelector('#applicationStatus').value,note:document.querySelector('#applicationNote').value});if(detailJobId===id){document.querySelector('#applicationMessage').textContent='지원 기록을 저장했습니다.';document.querySelector('#applicationStatusSummary').textContent=applicationNames[document.querySelector('#applicationStatus').value];}await load()}catch(e){document.querySelector('#applicationMessage').textContent=e.message}finally{b.disabled=false}};
+document.querySelector('#saveApplication').onclick=async()=>{const id=detailJobId,b=document.querySelector('#saveApplication');b.disabled=true;try{const result=await write('/api/jobs/'+id+'/application','PUT',{status:document.querySelector('#applicationStatus').value,note:document.querySelector('#applicationNote').value,...trackingPayload()});if(detailJobId===id){renderTrackingFields(result.tracking||{});if(document.querySelector('#applicationPanel').open)loadTrackingDocuments();document.querySelector('#applicationMessage').textContent='지원 기록을 저장했습니다.';document.querySelector('#applicationStatusSummary').textContent=applicationNames[document.querySelector('#applicationStatus').value];}await load()}catch(e){document.querySelector('#applicationMessage').textContent=e.message}finally{b.disabled=false}};
 form.elements.application_status.addEventListener('change',()=>{if(form.elements.application_status.value&&form.elements.application_status.value!=='none')document.querySelector('#openOnly').checked=false;page=1;load()});
 document.querySelector('#closeDetail').onclick=()=>document.querySelector('#detailDialog').close();
 document.querySelector('#developmentPreset').onclick=()=>{form.reset();form.elements.it_only.value='true';form.elements.entry_only.value='';document.querySelector('#openOnly').checked=true;document.querySelector('#bookmarkedOnly').checked=false;page=1;load()};
@@ -563,12 +788,12 @@ let editingDocumentId=null,selectedDocuments=new Set(),lastRecommendationRequest
 function invalidateRecommendations(){document.querySelector('#documentSelectionTitle').textContent='비교 문서 선택 · '+selectedDocuments.size+'개 선택';documentSequence++;lastRecommendationRequest=null;document.querySelector('#recommendationReport').textContent='추천 리포트';document.querySelector('#recommendationReport').disabled=true;document.querySelector('#recommendationResults').replaceChildren();document.querySelector('#recommendationStatus').textContent='';}
 function selectedSearchFilters(){const obj=Object.fromEntries(new FormData(form));delete obj.sort;obj.open_only=document.querySelector('#openOnly').checked;obj.bookmarked_only=document.querySelector('#bookmarkedOnly').checked;for(const key of ['entry_only','korea_only','it_only'])obj[key]=obj[key]==='true';for(const key of Object.keys(obj))if(obj[key]==='')delete obj[key];return obj;}
 function filtersDescription(){const out=[];for(const name of ['role','entry_only','korea_only','employment_type','source_id']){const field=form.elements[name];if(field?.value)out.push(field.selectedOptions?.[0]?.textContent||field.value);}if(form.elements.keyword.value)out.push('검색어: '+form.elements.keyword.value);if(document.querySelector('#openOnly').checked)out.push('마감 확인 제외');return out.join(' · ')||'전체 조건';}
-async function refreshDocuments(){const response=await fetch('/api/documents');if(!response.ok)throw Error('문서 조회 실패');const data=await response.json(),box=document.querySelector('#documentList');box.replaceChildren();const valid=new Set(data.items.map(d=>d.id));selectedDocuments=new Set([...selectedDocuments].filter(id=>valid.has(id)));const groups=[...new Set(data.items.map(d=>d.variant||'미분류'))];const groupBar=el('div',null,'action-row');for(const group of groups){const b=el('button',group+' 선택');b.onclick=()=>{selectedDocuments=new Set(data.items.filter(d=>(d.variant||'미분류')===group).map(d=>d.id));invalidateRecommendations();refreshDocuments()};groupBar.append(b)}box.append(groupBar);for(const doc of data.items){const card=el('div',null,'document-card'),head=el('div',null,'action-row'),label=el('label'),check=el('input');check.type='checkbox';check.checked=selectedDocuments.has(doc.id);check.onchange=()=>{check.checked?selectedDocuments.add(doc.id):selectedDocuments.delete(doc.id);invalidateRecommendations()};label.append(check,el('strong',doc.title));const edit=el('button','내용 확인·수정');edit.onclick=async()=>{const r=await fetch('/api/documents/'+doc.id);if(!r.ok)return;const d=await r.json();editingDocumentId=d.id;document.querySelector('#documentTitle').value=d.title;document.querySelector('#documentVariant').value=d.variant;document.querySelector('#documentKind').value=d.kind;document.querySelector('#documentText').value=d.text;document.querySelector('#documentFile').value='';document.querySelector('#documentEditor').open=true;document.querySelector('#documentTitle').focus()};const remove=el('button','제거');remove.onclick=async()=>{if(!confirm('이 앱에 저장한 문서와 의미 벡터를 제거할까요? 다운로드 폴더의 원본은 유지됩니다.'))return;await write('/api/documents/'+doc.id,'DELETE');selectedDocuments.delete(doc.id);invalidateRecommendations();lastRecommendationRequest=null;document.querySelector('#recommendationResults').replaceChildren();document.querySelector('#recommendationReport').disabled=true;await refreshDocuments()};head.append(label,edit,remove);card.append(head,el('p',(doc.variant||'미분류')+' · '+doc.characters.toLocaleString()+'자 · '+({ready:'색인 완료',pending:'색인 대기',error:'색인 오류'}[doc.status]),'small-note'));if(doc.error)card.append(el('p',doc.error,'task-error'));box.append(card)}document.querySelector('#firstDocument').hidden=!!data.items.length;document.querySelector('#documentStatus').textContent=data.items.length?data.items.length+'개 문서 · '+data.items.filter(d=>d.status==='ready').length+'개 색인 완료':'문서를 추가하면 내 경험에 연결되는 공고를 찾을 수 있습니다.';}
+async function refreshDocuments(){const response=await fetch('/api/documents');if(!response.ok)throw Error('문서 조회 실패');const data=await response.json(),box=document.querySelector('#documentList');populateCombinationChoices(data.items);box.replaceChildren();const valid=new Set(data.items.map(d=>d.id));selectedDocuments=new Set([...selectedDocuments].filter(id=>valid.has(id)));const groups=[...new Set(data.items.map(d=>d.variant||'미분류'))];const groupBar=el('div',null,'action-row');for(const group of groups){const b=el('button',group+' 선택');b.onclick=()=>{selectedDocuments=new Set(data.items.filter(d=>(d.variant||'미분류')===group).map(d=>d.id));invalidateRecommendations();refreshDocuments()};groupBar.append(b)}box.append(groupBar);for(const doc of data.items){const card=el('div',null,'document-card'),head=el('div',null,'action-row'),label=el('label'),check=el('input');check.type='checkbox';check.checked=selectedDocuments.has(doc.id);check.onchange=()=>{check.checked?selectedDocuments.add(doc.id):selectedDocuments.delete(doc.id);invalidateRecommendations()};label.append(check,el('strong',doc.title));const edit=el('button','내용 확인·수정');edit.onclick=async()=>{const r=await fetch('/api/documents/'+doc.id);if(!r.ok)return;const d=await r.json();editingDocumentId=d.id;document.querySelector('#documentTitle').value=d.title;document.querySelector('#documentVariant').value=d.variant;document.querySelector('#documentKind').value=d.kind;document.querySelector('#documentText').value=d.text;document.querySelector('#documentFile').value='';document.querySelector('#documentEditor').open=true;document.querySelector('#documentTitle').focus()};const remove=el('button','제거');remove.onclick=async()=>{if(!confirm('이 앱에 저장한 문서와 의미 벡터를 제거할까요? 다운로드 폴더의 원본은 유지됩니다.'))return;await write('/api/documents/'+doc.id,'DELETE');selectedDocuments.delete(doc.id);invalidateRecommendations();lastRecommendationRequest=null;document.querySelector('#recommendationResults').replaceChildren();document.querySelector('#recommendationReport').disabled=true;await refreshDocuments()};head.append(label,edit,remove);card.append(head,el('p',(doc.variant||'미분류')+' · '+doc.characters.toLocaleString()+'자 · '+({ready:'색인 완료',pending:'색인 대기',error:'색인 오류'}[doc.status]),'small-note'));if(doc.error)card.append(el('p',doc.error,'task-error'));box.append(card)}document.querySelector('#firstDocument').hidden=!!data.items.length;document.querySelector('#documentStatus').textContent=data.items.length?data.items.length+'개 문서 · '+data.items.filter(d=>d.status==='ready').length+'개 색인 완료':'문서를 추가하면 내 경험에 연결되는 공고를 찾을 수 있습니다.';}
 document.querySelector('#openExperience').onclick=async()=>{document.querySelector('#experienceDialog').showModal();document.querySelector('#recommendationFilters').textContent='검색 조건 · '+filtersDescription()+(chosenSkills().length?' · 기술 '+chosenSkills().length+'개':'');try{await refreshDocuments()}catch(e){document.querySelector('#documentStatus').textContent=e.message}};
 document.querySelector('#closeExperience').onclick=()=>document.querySelector('#experienceDialog').close();document.querySelector('#refreshDocuments').onclick=()=>refreshDocuments().catch(e=>document.querySelector('#documentStatus').textContent=e.message);
 document.querySelector('#newDocument').onclick=()=>{editingDocumentId=null;document.querySelector('#documentForm').reset();document.querySelector('#documentEditor').open=true};
 document.querySelector('#documentForm').onsubmit=async e=>{e.preventDefault();const button=e.submitter;button.disabled=true;const status=document.querySelector('#documentStatus');status.textContent='문서를 저장하고 있습니다…';try{const body={title:document.querySelector('#documentTitle').value,kind:document.querySelector('#documentKind').value,variant:document.querySelector('#documentVariant').value,text:document.querySelector('#documentText').value};const file=document.querySelector('#documentFile').files[0];if(file){if(file.size>12000000)throw Error('12MB 이하 파일을 선택하세요.');body.filename=file.name;if(!body.title.trim())body.title=file.name.slice(0,160);body.file_base64=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=reject;reader.readAsDataURL(file)})}const d=await write('/api/documents'+(editingDocumentId?'/'+editingDocumentId:''),editingDocumentId?'PUT':'POST',body);editingDocumentId=d.id;selectedDocuments.add(d.id);invalidateRecommendations();document.querySelector('#documentText').value=d.text;document.querySelector('#documentFile').value='';lastRecommendationRequest=null;document.querySelector('#recommendationResults').replaceChildren();document.querySelector('#recommendationReport').disabled=true;await refreshDocuments();status.textContent='저장했습니다. 추출된 내용을 확인해 주세요. 의미 색인은 별도 작업으로 갱신합니다.'}catch(e){status.textContent=e.message}finally{button.disabled=false}};
-document.querySelector('#recommendDocuments').onclick=async()=>{const seq=++documentSequence,status=document.querySelector('#recommendationStatus'),box=document.querySelector('#recommendationResults'),button=document.querySelector('#recommendDocuments');if(!selectedDocuments.size){status.textContent='추천에 사용할 문서를 선택하세요.';return}button.disabled=true;lastRecommendationRequest=null;document.querySelector('#recommendationReport').textContent='추천 리포트';status.textContent='조건에 맞는 공고에서 내 경험과 연결되는 근거를 찾고 있습니다…';box.replaceChildren();document.querySelector('#recommendationReport').disabled=true;try{const request={document_ids:[...selectedDocuments],filters:selectedSearchFilters(),limit:20},data=await write('/api/recommendations','POST',request);if(seq!==documentSequence)return;if(data.status!=='ready'){status.textContent=data.note;return}lastRecommendationRequest=request;document.querySelector('#recommendationReport').disabled=false;status.textContent='조건에 맞는 '+data.eligible+'건 중 '+data.compared+'건 비교 · 색인 대기 '+data.unindexed+'건. '+data.note;for(const item of data.items){const card=el('article',null,'recommendation-card'),h=el('h3'),link=el('a',item.job.title);link.href=safeUrl(item.job.original_url);link.target='_blank';link.rel='noopener noreferrer';h.append(link);card.append(h,el('p',(item.job.organization||'회사 미확인')+' · 의미 유사도 '+item.similarity.toFixed(4)));for(const pair of item.evidence_pairs){const evidence=el('div',null,'experience-evidence'),left=el('div'),right=el('div');left.append(el('strong','공고 원문'),el('blockquote',pair.posting_text));right.append(el('strong',pair.document_title),el('blockquote',pair.text),el('span','문장 유사도 '+pair.similarity.toFixed(4),'small-note'));evidence.append(left,right);card.append(evidence)}const guides=el('details');guides.append(el('summary','이력서·포트폴리오 보완 점검'));for(const g of item.guidance){guides.append(el('h4',(g.category==='required'?'필수·자격요건':'우대')+' 원문'),el('blockquote',g.requirement),el('p',g.action))}if(item.assessment)card.append(renderQualification(item.assessment));else card.append(guides);box.append(card)}if(!data.items.length)box.append(el('p','조건에 맞는 색인 공고가 없습니다. 목록의 조건을 넓히거나 색인 상태를 확인하세요.'))}catch(e){status.textContent=e.message}finally{button.disabled=false}};
+document.querySelector('#recommendDocuments').onclick=async()=>{const seq=++documentSequence,status=document.querySelector('#recommendationStatus'),box=document.querySelector('#recommendationResults'),button=document.querySelector('#recommendDocuments');if(!selectedDocuments.size){status.textContent='추천에 사용할 문서를 선택하세요.';return}button.disabled=true;lastRecommendationRequest=null;document.querySelector('#recommendationReport').textContent='추천 리포트';status.textContent='조건에 맞는 공고에서 내 경험과 연결되는 근거를 찾고 있습니다…';box.replaceChildren();document.querySelector('#recommendationReport').disabled=true;try{const sort=document.querySelector('#recommendationSort').value,request={document_ids:[...selectedDocuments],filters:selectedSearchFilters(),limit:20,...(sort==='deadline'?{sort}:{})},data=await write('/api/recommendations','POST',request);if(seq!==documentSequence)return;if(data.status!=='ready'){status.textContent=data.note;return}lastRecommendationRequest=request;document.querySelector('#recommendationReport').disabled=false;status.textContent='조건에 맞는 '+data.eligible+'건 중 '+data.compared+'건 비교 · 색인 대기 '+data.unindexed+'건 · 필수 자격 불충족 제외 '+(data.excluded_ineligible||0)+'건. '+data.note;for(const item of data.items){const card=el('article',null,'recommendation-card'),h=el('h3'),link=el('a',item.job.title);link.href=safeUrl(item.job.original_url);link.target='_blank';link.rel='noopener noreferrer';h.append(link);card.append(h,el('p',(item.job.organization||'회사 미확인')+' · 의미 유사도 '+item.similarity.toFixed(4)));if(item.fit)card.append(renderFit(item.fit));for(const pair of item.evidence_pairs){const evidence=el('div',null,'experience-evidence'),left=el('div'),right=el('div');left.append(el('strong','공고 원문'),el('blockquote',pair.posting_text));right.append(el('strong',pair.document_title),el('blockquote',pair.text),el('span','문장 유사도 '+pair.similarity.toFixed(4),'small-note'));evidence.append(left,right);card.append(evidence)}const guides=el('details');guides.append(el('summary','이력서·포트폴리오 보완 점검'));for(const g of item.guidance){guides.append(el('h4',(g.category==='required'?'필수·자격요건':'우대')+' 원문'),el('blockquote',g.requirement),el('p',g.action))}if(item.assessment)card.append(renderQualification(item.assessment));else card.append(guides);box.append(card)}if(!data.items.length)box.append(el('p','조건에 맞는 색인 공고가 없습니다. 목록의 조건을 넓히거나 색인 상태를 확인하세요.'))}catch(e){status.textContent=e.message}finally{button.disabled=false}};
 async function requestReport(format){const r=await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json','X-Radar-Request':'1'},body:JSON.stringify({...reportRequest,format})});if(!r.ok)throw Error('리포트 생성 실패: '+await r.text());return r.blob();}
 const reportFormats=['reportMarkdown','reportHtml','reportPdf','reportJson'];
 let reportPreviewGeneration=0;
@@ -594,12 +819,16 @@ async function openReport(request){
   const dialog=document.querySelector('#reportDialog');
   const options=document.querySelector('#reportOptions');
   const variants=document.querySelector('#reportDocumentVariant');
+  const resumes=document.querySelector('#reportResume');
+  const portfolios=document.querySelector('#reportPortfolio');
   const isPosition=request.kind==='position';
   document.querySelector('#reportTitle').textContent=isPosition?'회사·포지션 리포트':'리포트';
   document.querySelector('#reportJson').hidden=!isPosition;
   document.querySelector('#reportDownloads').open=false;
   options.hidden=true;
   variants.replaceChildren(new Option('공고만 분석',''));
+  resumes.replaceChildren(new Option('이력서 미선택',''));
+  portfolios.replaceChildren(new Option('포트폴리오 미선택',''));
   dialog.showModal();
   const preview=renderReportPreview();
   if(isPosition){
@@ -613,6 +842,9 @@ async function openReport(request){
           const name=doc.variant||'미분류';
           if(!grouped.has(name))grouped.set(name,[]);
           grouped.get(name).push(doc.id);
+          const display=doc.variant?doc.title+' · '+doc.variant:doc.title;
+          if(doc.kind==='resume')resumes.add(new Option(display,doc.id));
+          if(doc.kind==='portfolio')portfolios.add(new Option(display,doc.id));
         }
         for(const [name,ids] of grouped)variants.add(new Option(name,ids.join(',')));
         options.hidden=!grouped.size;
@@ -624,16 +856,59 @@ async function openReport(request){
 document.querySelector('#reportOptions').onsubmit=event=>{
   event.preventDefault();
   const value=document.querySelector('#reportDocumentVariant').value;
-  reportRequest={...reportRequest,document_ids:value?value.split(',').map(Number):[]};
+  const picked=['#reportResume','#reportPortfolio'].map(id=>document.querySelector(id).value).filter(Boolean);
+  reportRequest={...reportRequest,document_ids:(picked.length?picked:value?value.split(','):[]).map(Number),
+    combine_documents:picked.length?true:undefined};
   renderReportPreview();
 };
+document.querySelector('#reportDocumentVariant').onchange=()=>{
+  document.querySelector('#reportResume').value='';
+  document.querySelector('#reportPortfolio').value='';
+};
+for(const id of ['#reportResume','#reportPortfolio']){
+  document.querySelector(id).onchange=()=>{document.querySelector('#reportDocumentVariant').value='';};
+}
 for(const [id,format] of [['reportMarkdown','md'],['reportHtml','html'],['reportPdf','pdf'],['reportJson','json']])document.querySelector('#'+id).onclick=async()=>{const button=document.querySelector('#'+id);button.disabled=true;try{const blob=await requestReport(format),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download='radar-'+reportRequest.kind+'.'+format;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);document.querySelector('#reportStatus').textContent='파일 저장을 요청했습니다.';document.querySelector('#reportDownloads').open=false;document.querySelector('#reportDownloads summary').focus()}catch(e){document.querySelector('#reportStatus').textContent=e.message}finally{button.disabled=false}};
 document.querySelector('#closeReport').onclick=()=>document.querySelector('#reportDialog').close();
 document.querySelector('#postingReport').onclick=()=>openReport({kind:'position',ids:[detailJobId]});
 document.querySelector('#comparisonReport').onclick=()=>openReport({kind:'position',ids:[...comparisonSelection.keys()]});
 document.querySelector('#marketReport').onclick=()=>openReport({kind:'market',filters:selectedSearchFilters()});
-document.querySelector('#recommendationReport').onclick=()=>{if(lastRecommendationRequest)openReport({kind:lastRecommendationRequest.kind||'experience',document_ids:lastRecommendationRequest.document_ids,filters:lastRecommendationRequest.filters,limit:lastRecommendationRequest.kind==='variants'?5:lastRecommendationRequest.limit})};
+document.querySelector('#recommendationReport').onclick=()=>{if(lastRecommendationRequest)openReport({kind:lastRecommendationRequest.kind||'experience',document_ids:lastRecommendationRequest.document_ids,combinations:lastRecommendationRequest.combinations,filters:lastRecommendationRequest.filters,sort:lastRecommendationRequest.sort,limit:lastRecommendationRequest.kind==='variants'?5:lastRecommendationRequest.limit})};
 
+function renderFit(fit){
+ const box=el('div',null,'analysis-block');
+ const eligibility={mismatch:'명시된 지원 자격 불충족',unknown:'지원 자격 확인 필요',supported:'명시된 지원 자격 충족 근거 있음',not_stated:'판정할 명시적 지원 자격 미확인'};
+ const categories={duties:'담당 업무',required:'필수 조건',preferred:'우대 조건'};
+ box.append(el('strong','복합 적합도 '+fit.score.toFixed(1)+'점'),el('p',eligibility[fit.eligibility],'small-note'));
+ const details=el('details');
+ details.append(el('summary','순위 근거'));
+ for(const [category,value] of Object.entries(fit.components)){
+  details.append(el('p',categories[category]+' 근거 점수 '+Math.round(value*100)+'/100','small-note'));
+ }
+ for(const proof of fit.evidence){
+  details.append(el('p',proof.requirement),el('p',proof.document_title+(proof.page?' · '+proof.page+'쪽':'')+' · '+proof.signals.join(', '),'small-note'),el('blockquote',proof.text));
+ }
+ box.append(details);
+ return box;
+}
+function populateCombinationChoices(items){
+ for(const suffix of ['A','B']){
+  for(const [label,kind] of [['Resume','resume'],['Portfolio','portfolio']]){
+   const select=document.querySelector('#pair'+label+suffix);
+   const previous=select.value;
+   select.replaceChildren(new Option('미선택',''));
+   for(const item of items.filter(doc=>doc.enabled&&doc.kind===kind)){
+    select.add(new Option(item.title+(item.variant?' · '+item.variant:''),item.id));
+   }
+   if([...select.options].some(option=>option.value===previous))select.value=previous;
+  }
+ }
+}
+function selectedCombinations(){
+ return ['A','B'].map(name=>({name:'조합 '+name,
+  resume_id:Number(document.querySelector('#pairResume'+name).value)||null,
+  portfolio_id:Number(document.querySelector('#pairPortfolio'+name).value)||null}));
+}
 function renderQualification(assessment){
  const box=el('div',null,'analysis-block');
 
@@ -643,7 +918,7 @@ function renderQualification(assessment){
  if(assessment.missing_required_section)box.append(el('p','필수 조건 구역을 찾지 못했습니다. 원문 확인이 먼저입니다.','task-error'));
  const requirements=el('details');requirements.append(el('summary','조건과 근거 '+assessment.requirements.length+'개'));
  for(const row of assessment.requirements){
-  const section=el('div',null,'analysis-block');section.append(el('h4',(row.category==='required'?'필수':'우대')+' · '+row.label),el('blockquote',row.requirement),el('p',row.reason));
+  const section=el('div',null,'analysis-block');section.append(el('h4',({required:'필수',preferred:'우대',duties:'담당 업무'}[row.category])+' · '+row.label),el('blockquote',row.requirement),el('p',row.reason));
   if(row.unconfirmed_terms.length)section.append(el('p','구현 근거 미확인: '+row.unconfirmed_terms.join(', '),'small-note'));
   if(row.mention_only.length)section.append(el('p','기술 이름만 확인됨: '+row.mention_only.join(', '),'small-note'));
   if(row.unrecognized_terms?.length)section.append(el('p','원문에서 추가 해석할 용어: '+row.unrecognized_terms.join(', '),'small-note'));
@@ -652,7 +927,7 @@ function renderQualification(assessment){
  }
  const guides=el('details');guides.append(el('summary','문서 보완점'));
  for(const guide of assessment.guidance){
-  guides.append(el('h4',(guide.category==='required'?'필수':'우대')+' · '+guide.requirement),el('p','이력서: '+guide.resume_action),el('p','포트폴리오: '+guide.portfolio_action));
+  guides.append(el('h4',({required:'필수',preferred:'우대',duties:'담당 업무'}[guide.category])+' · '+guide.requirement),el('p','이력서: '+guide.resume_action),el('p','포트폴리오: '+guide.portfolio_action));
   if(guide.limitations.length)guides.append(el('p','원래 문서의 로컬 측정·미검증 범위를 유지하세요. 운영 성과로 확대하지 않습니다.','small-note'));
  }
  box.append(requirements,guides);return box;
@@ -669,13 +944,19 @@ document.querySelector('#saveCandidateFacts').onclick=async()=>{
  if(months!==null&&(!Number.isInteger(months)||months<0||months>720)){status.textContent='0~720개월 또는 빈칸으로 입력하세요.';return}
  try{const facts=await write('/api/candidate-facts','PUT',{professional_months:months});invalidateRecommendations();status.textContent=facts.professional_months==null?'미확인으로 저장했습니다.':'백엔드 실무 '+facts.professional_months+'개월로 저장했습니다. 비교를 다시 실행하세요.';}catch(e){status.textContent=e.message}
 };
-document.querySelector('#compareVariants').onclick=async()=>{
- const seq=++documentSequence,status=document.querySelector('#recommendationStatus'),box=document.querySelector('#recommendationResults'),button=document.querySelector('#compareVariants');
- if(!selectedDocuments.size){status.textContent='모든 유형 선택 또는 체크박스로 두 유형 이상의 문서를 선택하세요.';return}
+document.querySelector('#compareVariants').onclick=()=>compareSelectedDocuments();
+document.querySelector('#compareCombinations').onclick=()=>compareSelectedDocuments(true);
+document.querySelector('#documentCombination').onchange=invalidateRecommendations;
+document.querySelector('#recommendationSort').onchange=invalidateRecommendations;
+async function compareSelectedDocuments(custom=false){
+ const seq=++documentSequence,status=document.querySelector('#recommendationStatus'),box=document.querySelector('#recommendationResults'),button=document.querySelector(custom?'#compareCombinations':'#compareVariants');
+ if(!custom&&!selectedDocuments.size){status.textContent='모든 유형 선택 또는 체크박스로 두 유형 이상의 문서를 선택하세요.';return}
  button.disabled=true;box.replaceChildren();lastRecommendationRequest=null;document.querySelector('#recommendationReport').disabled=true;
  status.textContent='같은 후보 공고를 문서 유형마다 분석하고 있습니다. 프로젝트 기간을 실무 경력으로 계산하지 않습니다…';
  try{
-  const request={document_ids:[...selectedDocuments],filters:selectedSearchFilters(),limit:20},data=await write('/api/recommendations/compare','POST',request);
+  const request=custom?{combinations:selectedCombinations(),filters:selectedSearchFilters(),limit:20}
+    :{document_ids:[...selectedDocuments],filters:selectedSearchFilters(),limit:20};
+  const data=await write('/api/recommendations/compare','POST',request);
   if(seq!==documentSequence)return;
   if(data.status!=='ready'){status.textContent=data.note;return}
   document.querySelector('#documentSelection').open=false;lastRecommendationRequest={...request,kind:'variants'};document.querySelector('#recommendationReport').disabled=false;
@@ -688,9 +969,10 @@ document.querySelector('#compareVariants').onclick=async()=>{
    card.append(heading,el('p',(item.job.organization||'회사 미확인')+' · '+item.priority+' · '+(item.selection_label||item.best_variant)),el('p','마감 '+(item.job.deadline_on||item.job.deadline_text||'미확인') ,'small-note'));
    const actions=el('div',null,'action-row'),open=el('button','공고 상세·지원 기록');open.onclick=()=>showDetail(item.job.id);actions.append(open);
    if(safeUrl(item.job.apply_url)){const apply=el('a','지원 페이지');apply.href=safeUrl(item.job.apply_url);apply.target='_blank';apply.rel='noopener noreferrer';actions.append(apply)}card.append(actions);
+   if(item.fit)card.append(renderFit(item.fit));
    for(const variant of item.variants){
     const details=el('details');details.open=false;
-    details.append(el('summary',variant.variant+' · 유형 내 '+variant.rank+'위 · '+variant.assessment.priority));
+    details.append(el('summary',variant.variant+' · 유형 내 '+variant.rank+'위 · '+(variant.fit?variant.fit.score.toFixed(1)+'점':variant.assessment.priority)));
     if(variant.distinct_evidence.length)details.append(el('p','이 유형에서만 확인한 근거: '+variant.distinct_evidence.join(' / ')));
     if(variant.evidence_in_other_versions.length)details.append(el('p','다른 유형에는 근거가 있는 조건: '+variant.evidence_in_other_versions.join(' / ')+'. 버전 차이를 확인한 뒤 실제 경험에 맞게 보완하세요.','small-note'));
     details.append(renderQualification(variant.assessment));card.append(details);
@@ -713,7 +995,7 @@ document.querySelector('#clearComparison').onclick=()=>{comparisonSelection.clea
 const sectionNames={duties:'담당 업무',required:'필수·자격요건',preferred:'우대사항',conditions:'근무 조건·혜택',other:'기타 원문'};
 function renderPostingAnalysis(a,box){box.replaceChildren();box.append(el('p','경력: '+(a.career.min_years!=null?a.career.min_years+'년 이상':({intern:'인턴',entry:'신입',early:'주니어',experienced:'경력',unknown:'미확인'}[a.career.level]||'미확인'))+(a.career.max_years!=null?' / 최대 '+a.career.max_years+'년':''),'small-note'));for(const [key,label] of Object.entries(sectionNames)){if(key==='other')continue;const section=el('details');section.open=false;section.append(el('summary',label+' · '+a.sections[key].length+'개 근거'));if(!a.sections[key].length)section.append(el('p','구역을 확인하지 못했습니다. 조건이 없다는 뜻은 아닙니다.','small-note'));for(const evidence of a.sections[key]){const p=el('p',evidence.text,'evidence');if(evidence.non_required)p.prepend(el('strong','[비필수·기술 선택 자유 표현] '));else if(evidence.alternative)p.prepend(el('strong','[대안 조건 포함] '));section.append(p)}box.append(section)}for(const [key,label] of [['required','필수·자격요건의 기술 언급'],['preferred','우대 기술'],['mentioned','일반 언급']])box.append(el('p',label+': '+(a.technologies[key].join(' · ')||'미확인'),'small-note'));const source=el('a','원문에서 확인 ↗');source.href=safeUrl(a.source_url);source.target='_blank';source.rel='noopener noreferrer';box.append(source)}
 async function loadPostingAnalysis(id,sequence){const box=document.querySelector('#postingAnalysis');box.textContent='원문 근거 분석 중…';try{const r=await fetch('/api/jobs/'+id+'/analysis');if(!r.ok)throw Error('상세 분석 요청 실패');const a=await r.json();if(sequence!==detailSequence)return;renderPostingAnalysis(a,box)}catch(e){if(sequence===detailSequence)box.textContent=e.message}}
-async function refreshVectorStatus(){try{const r=await fetch('/api/vector-status');if(!r.ok)return;const d=await r.json();const phases={ready:'최신 상태',indexing:'새 공고·변경 공고 분석 중',loading_model:'분석 모델 준비 중',error:'분석 엔진 확인 필요'};document.querySelector('#vectorStatus').textContent='의미 유사도 · '+d.indexed.toLocaleString()+'/'+d.total.toLocaleString()+'건 색인 · 대기 '+d.pending.toLocaleString()+'건 · '+(d.worker.online?(phases[d.worker.phase]||'확인 중'):'분석 워커 대기')+' · 공고 본문은 이 PC에서 분석합니다.'}catch{}}
+async function refreshVectorStatus(){try{const r=await fetch('/api/vector-status');if(!r.ok)return;const d=await r.json();const phases={ready:'최신 상태',indexing:'새 공고·변경 공고 분석 중',loading_model:'분석 모델 준비 중',storage_blocked:'저장 공간 부족 · 분석 대기',error:'분석 엔진 확인 필요'};document.querySelector('#vectorStatus').textContent='의미 유사도 · '+d.indexed.toLocaleString()+'/'+d.total.toLocaleString()+'건 색인 · 대기 '+d.pending.toLocaleString()+'건 · '+(d.worker.online?(phases[d.worker.phase]||'확인 중'):'분석 워커 대기')+' · 공고 본문은 이 PC에서 분석합니다.'}catch{}}
 document.querySelector('#compareSelected').onclick=async()=>{const box=document.querySelector('#comparisonResult');box.textContent='선택한 공고를 비교하고 있습니다…';document.querySelector('#compareDialog').showModal();try{const r=await fetch('/api/compare?ids='+[...comparisonSelection.keys()].join(','));if(!r.ok)throw Error('공고 비교 요청 실패');const d=await r.json();box.replaceChildren();box.append(el('p',d.note,'small-note'));for(const [key,label] of [['required','필수·자격요건 공통 언급 (대안 포함)'],['preferred','공통 우대 기술'],['mentioned','공통 일반 언급']])box.append(el('p',label+': '+(d.common_technologies[key].join(' · ')||'없음')));const grid=el('div',null,'comparison-grid');for(const a of d.items){const card=el('article',null,'analysis-block');card.append(el('h3',a.title),el('p',a.organization||'회사 미확인'));card.append(el('p',[a.conditions.region||'지역 미확인',a.conditions.employment_type||'고용 형태 미확인',a.conditions.deadline_on||a.conditions.deadline_text||'마감일 미확인',a.conditions.source_status==='closed'?'마감 확인':''].filter(Boolean).join(' · '),'small-note'));const detail=el('div');renderPostingAnalysis(a,detail);card.append(detail);grid.append(card)}box.append(grid)}catch(e){box.textContent=e.message}};
 document.querySelector('#closeComparison').onclick=()=>document.querySelector('#compareDialog').close();
 async function loadRelated(mode){const id=detailJobId,sequence=detailSequence,box=document.querySelector('#relatedPostings');box.textContent=mode==='similar'?'의미가 비슷한 공고를 찾고 있습니다…':'중복 후보를 확인하고 있습니다…';const params=new URLSearchParams();if(mode==='similar'){params.set('open_only',String(document.querySelector('#openOnly').checked));for(const key of ['entry_only','role','region','employment_type','it_only','korea_only','include_unknown_entry'])if(form.elements[key]?.value)params.set(key,form.elements[key].value)}try{const r=await fetch('/api/jobs/'+id+'/'+mode+'?'+params);if(!r.ok)throw Error('공고 조회 실패 ('+r.status+')');const d=await r.json();if(sequence!==detailSequence)return;box.replaceChildren();if(d.status==='index_pending'){box.append(el('p','이 공고의 의미 색인을 만드는 중입니다. 잠시 후 다시 확인하세요.'));return}box.append(el('p',d.note,'small-note'));if(!d.items.length)box.append(el('p',mode==='similar'?'현재 조건에서 색인이 준비된 유사 공고가 없습니다.':'확인할 중복 후보가 없습니다.'));for(const item of d.items){const j=item.job,card=el('div',null,'related-card');card.append(el('h3',j.title));card.append(el('p',[j.organization,j.region,j.employment_type,j.deadline_on||j.deadline_text||'마감 미확인'].filter(Boolean).join(' · '),'small-note'));if(item.similarity!=null)card.append(el('p','의미 유사도 '+item.similarity.toFixed(3)+' (적합률 아님)','small-note'));if(item.reason)card.append(el('p',({same_application_url:'지원 URL 일치',same_company_title:'회사·제목 일치',same_company_semantic_candidate:'같은 회사의 의미 유사 후보'}[item.reason]),'small-note'));if(item.shared_technologies?.length)card.append(el('p','공통 기술 언급: '+item.shared_technologies.join(' · '),'small-note'));if(item.career)card.append(el('p','경력: '+(item.career.min_years!=null?item.career.min_years+'년 이상':({intern:'인턴',entry:'신입',early:'주니어',experienced:'경력',unknown:'미확인'}[item.career.level]||'미확인')),'small-note'));for(const pair of item.evidence_pairs||[]){const details=el('details');details.append(el('summary','비슷한 문장 근거'));details.append(el('p','기준: '+pair.base,'evidence'),el('p','비교: '+pair.candidate,'evidence'));card.append(details)}const actions=el('div',null,'action-row'),open=el('button','상세 보기');open.onclick=()=>showDetail(j.id);actions.append(open);const source=el('a','원문 ↗','button-link');source.href=safeUrl(j.original_url);source.target='_blank';source.rel='noopener noreferrer';actions.append(source);const compare=el('button','비교에 추가');compare.onclick=()=>toggleComparison(j,{checked:true});actions.append(compare);if(mode==='duplicates'){const group=el('button','같은 공고로 묶기');group.onclick=async()=>{try{await write('/api/reviewed-duplicates','POST',{ids:[id,j.id]});await loadRelated('duplicates');await loadGroups()}catch(e){message(e.message)}};const reject=el('button','다른 공고');reject.onclick=async()=>{try{await write('/api/jobs/'+id+'/not-duplicate/'+j.id,'PUT');await loadRelated('duplicates')}catch(e){message(e.message)}};actions.append(group,reject)}card.append(actions);box.append(card)}}catch(e){if(sequence===detailSequence)box.textContent=e.message}}

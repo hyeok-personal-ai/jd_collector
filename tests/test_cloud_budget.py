@@ -20,7 +20,10 @@ def test_two_sources_run_and_state_is_saved_after_each_failure(tmp_path, monkeyp
     monkeypatch.setattr(cloud, 'require_private', lambda _: None)
     monkeypatch.setattr(cloud, 'init_db', lambda: None)
     monkeypatch.setattr(cloud, 'remote_snapshot', lambda _: ('sha', {}))
-    monkeypatch.setattr(cloud, 'merge_jobs', lambda _: None)
+    def merge_checkpoint(_, *, restore_tracked):
+        assert restore_tracked
+
+    monkeypatch.setattr(cloud, 'merge_jobs', merge_checkpoint)
     monkeypatch.setattr(cloud, 'SessionLocal', factory)
     monkeypatch.setattr(cloud, 'AggregateStore', lambda: store)
     monkeypatch.setattr(cloud, 'export_snapshot', lambda **kw: {'jobs':[], 'statuses':kw['statuses']})

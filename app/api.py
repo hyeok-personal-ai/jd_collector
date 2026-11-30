@@ -1,5 +1,5 @@
 """Read-only discovery API and a minimal browser UI."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,7 +23,7 @@ import asyncio
 import os
 from fastapi import Request
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .control import ControlStore
 from .skill_matching import normalize_skills, score_expression, match_details, BACKEND_TITLE, INFRA_TITLE, ensure_skill_index
@@ -34,6 +34,7 @@ async def lifespan(_app: FastAPI):
     worker = None
     cloud_worker = None
     vector_worker = None
+    site_worker = None
     if os.getenv('RADAR_WORKER') == '1':
         from .backfill import ensure_current_labels
         await asyncio.to_thread(ensure_current_labels)
@@ -43,9 +44,15 @@ async def lifespan(_app: FastAPI):
         cloud_worker = asyncio.create_task(sync_loop())
         from .vector_index import supervise
         vector_worker = asyncio.create_task(supervise())
+        from .site_relay import relay_configuration, supervise_site_relay
+        if config := relay_configuration():
+            site_worker = asyncio.create_task(supervise_site_relay(*config))
     try:
         yield
     finally:
+        if site_worker:
+            site_worker.cancel()
+            await asyncio.gather(site_worker, return_exceptions=True)
         if worker:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
@@ -394,6 +401,23 @@ def control_status():
     return ControlStore().snapshot()
 
 
+@app.get('/api/storage')
+def get_storage_status():
+    from .storage_budget import document_storage, storage_status
+    return {**storage_status(), **document_storage()}
+
+
+@app.post('/api/storage/reclaim-documents')
+def reclaim_document_storage():
+    from .experience import ExperienceStore
+    from .storage_budget import StorageBudgetExceeded
+
+    try:
+        return {'reclaimed_bytes': ExperienceStore().reclaim_pages()}
+    except StorageBudgetExceeded as exc:
+        raise HTTPException(507, str(exc)) from exc
+
+
 @app.get('/api/cloud-sync')
 def cloud_sync_status():
     from .cloud import sync_status
@@ -506,7 +530,11 @@ def metrics(db: SessionDep):
 @app.post('/api/backup')
 def backup():
     from .maintenance import create_backup
-    return create_backup()
+    from .storage_budget import StorageBudgetExceeded
+    try:
+        return create_backup()
+    except StorageBudgetExceeded as exc:
+        raise HTTPException(507, str(exc)) from exc
 
 
 class SkillProfile(BaseModel):
@@ -565,20 +593,63 @@ class ApplicationUpdate(BaseModel):
     model_config = ConfigDict(extra='forbid')
     status: ApplicationStatus = 'none'
     note: str = Field('', max_length=5000)
+    applied_on: date | None = None
+    interview_at: AwareDatetime | None = None
+    screening_result: Literal['pending', 'passed', 'rejected'] | None = None
+    interview_result: Literal['pending', 'passed', 'rejected'] | None = None
+    resume_id: int | None = Field(None, gt=0)
+    portfolio_id: int | None = Field(None, gt=0)
 
 
 @app.get('/api/jobs/{job_id}/application')
 def read_application(job_id: int, db: SessionDep):
     if db.get(Job, job_id) is None:
         raise HTTPException(404, 'Posting not found')
-    return ControlStore().applications().get(job_id, {'job_id':job_id, 'status':'none','note':''})
+    return ControlStore().application(job_id)
 
 
 @app.put('/api/jobs/{job_id}/application')
 def update_application(job_id: int, body: ApplicationUpdate, db: SessionDep):
-    if db.get(Job, job_id) is None:
+    from .application_tracker import posting_fields
+    from .experience import ExperienceStore
+
+    job = db.get(Job, job_id)
+    if job is None:
         raise HTTPException(404, 'Posting not found')
-    return ControlStore().save_application(job_id, body.status, body.note)
+    tracking = body.model_dump(mode='json', exclude_unset=True, exclude={'status', 'note'})
+    if body.interview_at is not None:
+        tracking['interview_at'] = body.interview_at.astimezone(ZoneInfo('Asia/Seoul')).isoformat()
+    for kind in ('resume', 'portfolio'):
+        field = kind + '_id'
+        if field not in tracking:
+            continue
+        document_id = tracking.pop(field)
+        if document_id is None:
+            tracking[kind] = None
+            continue
+        try:
+            document = ExperienceStore().get(document_id)
+        except KeyError:
+            raise HTTPException(422, 'Selected document no longer exists') from None
+        if document['kind'] != kind:
+            raise HTTPException(422, 'Selected document type does not match')
+        tracking[kind] = {key: document[key] for key in ('id', 'title', 'variant', 'content_hash')}
+    if tracking or body.status != 'none':
+        tracking['posting'] = posting_fields(job)
+    return ControlStore().save_application(job_id, body.status, body.note, tracking or None)
+
+
+@app.get('/api/application-tracker')
+def read_application_tracker(db: SessionDep, month: str | None = Query(None, pattern=r'^\d{4}-\d{2}$')):
+    from .application_tracker import dashboard
+    from .deadline_policy import today_kst
+
+    today = today_kst()
+    try:
+        start = date.fromisoformat((month or today.isoformat()[:7]) + '-01')
+    except ValueError:
+        raise HTTPException(422, 'Invalid calendar month') from None
+    return dashboard(db, ControlStore(), start, today)
 
 
 @app.get('/api/jobs/{job_id}/analysis')
@@ -674,14 +745,12 @@ class DocumentInput(BaseModel):
     enabled: bool = True
 
 
-def document_text(body):
-    from .experience import extract_document
+def document_attachment(body):
     if body.file_base64:
         import base64,binascii
         try: data=base64.b64decode(body.file_base64,validate=True)
         except (ValueError,binascii.Error):raise HTTPException(422,'파일 인코딩을 읽지 못했습니다.')
-        return extract_document(body.filename,data)
-    return body.text
+        return body.filename, data
 
 
 @app.get('/api/documents')
@@ -700,14 +769,24 @@ def read_document(document_id:int):
 @app.post('/api/documents')
 def add_document(body:DocumentInput):
     from .experience import ExperienceStore
-    try:return ExperienceStore().save(body.title,body.kind,body.variant,document_text(body),body.enabled)
+    from .storage_budget import StorageBudgetExceeded, require_capacity
+    try:
+        require_capacity(4_000_000)
+        return ExperienceStore().save(body.title,body.kind,body.variant,body.text,body.enabled,
+                                      attachment=document_attachment(body))
+    except StorageBudgetExceeded as exc:raise HTTPException(507,str(exc)) from exc
     except ValueError as exc:raise HTTPException(422,str(exc))
 
 
 @app.put('/api/documents/{document_id}')
 def edit_document(document_id:int,body:DocumentInput):
     from .experience import ExperienceStore
-    try:return ExperienceStore().save(body.title,body.kind,body.variant,document_text(body),body.enabled,document_id)
+    from .storage_budget import StorageBudgetExceeded, require_capacity
+    try:
+        require_capacity(4_000_000)
+        return ExperienceStore().save(body.title,body.kind,body.variant,body.text,body.enabled,document_id,
+                                      attachment=document_attachment(body))
+    except StorageBudgetExceeded as exc:raise HTTPException(507,str(exc)) from exc
     except ValueError as exc:raise HTTPException(422,str(exc))
     except KeyError:raise HTTPException(404,'Document not found')
 
@@ -750,6 +829,19 @@ class RecommendationInput(BaseModel):
     document_ids: list[int] = Field(min_length=1,max_length=20)
     filters: RecommendationFilters = Field(default_factory=RecommendationFilters)
     limit: int = Field(20,ge=1,le=50)
+    sort: Literal['fit','deadline'] = 'fit'
+
+
+class DocumentCombination(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: str = Field(min_length=1, max_length=80)
+    resume_id: int | None = Field(None, gt=0)
+    portfolio_id: int | None = Field(None, gt=0)
+
+
+class ComparisonInput(RecommendationInput):
+    document_ids: list[int] = Field(default_factory=list, max_length=20)
+    combinations: list[DocumentCombination] = Field(default_factory=list, max_length=5)
 
 
 class CandidateFactsInput(BaseModel):
@@ -772,14 +864,15 @@ def save_candidate_facts(body:CandidateFactsInput):
 @app.post('/api/recommendations')
 def recommend_documents(body:RecommendationInput,db:SessionDep):
     from .experience import recommend
-    try:return recommend(db,body.document_ids,body.filters.conditions(db),body.limit)
+    try:return recommend(db,body.document_ids,body.filters.conditions(db),body.limit,sort=body.sort)
     except ValueError as exc:raise HTTPException(422,str(exc))
 
 
 @app.post('/api/recommendations/compare')
-def compare_document_variants(body:RecommendationInput,db:SessionDep):
+def compare_document_variants(body:ComparisonInput,db:SessionDep):
     from .experience import compare_variants
-    try:return compare_variants(db,body.document_ids,body.filters.conditions(db),body.limit)
+    try:return compare_variants(db,body.document_ids,body.filters.conditions(db),body.limit,
+                                combinations=[pair.model_dump() for pair in body.combinations])
     except ValueError as exc:raise HTTPException(422,str(exc))
 
 
@@ -789,6 +882,9 @@ class ReportInput(BaseModel):
     format: Literal['md','html','pdf','json'] = 'html'
     ids: list[int] = Field(default_factory=list,max_length=4)
     document_ids: list[int] = Field(default_factory=list,max_length=20)
+    combine_documents: bool = False
+    combinations: list[DocumentCombination] = Field(default_factory=list, max_length=5)
+    sort: Literal['fit','deadline'] = 'fit'
     limit: int = Field(20,ge=1,le=50)
     filters: RecommendationFilters = Field(default_factory=RecommendationFilters)
 
@@ -814,7 +910,12 @@ def export_report(body:ReportInput,db:SessionDep):
                     raise ValueError('선택한 문서를 찾을 수 없습니다.') from exc
                 if any(not doc['enabled'] for doc in documents):
                     raise ValueError('활성 상태의 문서를 선택하세요.')
-                data = build_position_report(db, jobs, documents, store.candidate_facts() if store else None)
+                if body.combine_documents:
+                    kinds = {doc['kind'] for doc in documents}
+                    if not kinds <= {'resume', 'portfolio'} or len(kinds) != len(documents):
+                        raise ValueError('이력서와 포트폴리오는 각각 한 개까지 선택하세요.')
+                data = build_position_report(db, jobs, documents, store.candidate_facts() if store else None,
+                                             combine_documents=body.combine_documents, store=store)
                 if body.format == 'json':
                     from fastapi.responses import JSONResponse
                     return JSONResponse(data, headers={
@@ -834,12 +935,13 @@ def export_report(body:ReportInput,db:SessionDep):
             blocks=reports.market_report(data,json.dumps(body.filters.model_dump(),ensure_ascii=False))
         elif body.kind=='variants':
             from .experience import compare_variants
-            data=compare_variants(db,body.document_ids,body.filters.conditions(db),body.limit)
+            data=compare_variants(db,body.document_ids,body.filters.conditions(db),body.limit,
+                                  combinations=[pair.model_dump() for pair in body.combinations])
             if data['status']!='ready':raise HTTPException(409,'문서 색인이 끝난 뒤 다시 시도하세요.')
             blocks=reports.variants_report(data)
         else:
             from .experience import recommend
-            data=recommend(db,body.document_ids,body.filters.conditions(db),body.limit)
+            data=recommend(db,body.document_ids,body.filters.conditions(db),body.limit,sort=body.sort)
             if data['status']!='ready':raise HTTPException(409,'문서 색인이 끝난 뒤 다시 시도하세요.')
             blocks=reports.experience_report(data)
         content={'md':reports.markdown,'html':reports.html_report,'pdf':reports.pdf_report}[body.format](blocks)

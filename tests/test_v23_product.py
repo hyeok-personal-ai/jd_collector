@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -239,6 +240,7 @@ def test_csv_uses_the_same_search_filters_as_the_list(client,query):
 
 def test_backup_restore_preserves_database(monkeypatch, tmp_path):
     import app.maintenance as maintenance
+    monkeypatch.setenv('RADAR_DATA_DIR', str(tmp_path / 'runtime'))
     jobdb = tmp_path/'jobs.sqlite'
     with sqlite3.connect(jobdb) as db:
         db.execute('CREATE TABLE example(value TEXT)')
@@ -251,6 +253,25 @@ def test_backup_restore_preserves_database(monkeypatch, tmp_path):
     assert result['restored']
     with sqlite3.connect(jobdb) as db:
         assert db.execute('SELECT value FROM example').fetchone()[0] == 'before'
+
+
+def test_failed_backup_cleans_staging_and_preserves_existing_archive(monkeypatch, tmp_path):
+    import app.maintenance as maintenance
+    monkeypatch.setenv('RADAR_DATA_DIR', str(tmp_path / 'runtime'))
+
+    jobdb = tmp_path / 'jobs.sqlite'
+    with sqlite3.connect(jobdb) as db:
+        db.execute('CREATE TABLE example(value TEXT)')
+    monkeypatch.setattr(maintenance, 'DATABASE_URL', 'sqlite:///' + str(jobdb))
+    existing = Path(maintenance.create_backup()['path'])
+
+    def fail(*args, **kwargs):
+        raise OSError('Synthetic archive write failure')
+
+    monkeypatch.setattr(maintenance.ZipFile, 'write', fail)
+    with pytest.raises(OSError, match='Synthetic archive write failure'):
+        maintenance.create_backup()
+    assert list(existing.parent.iterdir()) == [existing]
 
 
 def test_worker_serialises_and_stores_result(monkeypatch, tmp_path):

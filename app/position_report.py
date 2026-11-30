@@ -1,16 +1,30 @@
 """Company and role briefs grounded in the locally collected postings."""
 from collections import Counter
 from datetime import datetime, timezone
+import json
 from urllib.parse import urlsplit, urlunsplit
 
 from sqlalchemy import select
 
 from .company_catalog import load_companies
 from .company_identity import normalize_company
+from .control import data_dir
 from .database import Job
 from .deadline_policy import today_kst
 from .posting_analysis import structured_analysis
 from .qualification import assess_analysis
+
+
+def load_writing_guides():
+    """Optional paraphrased, page-level notes from the owner's local guide files."""
+    path = data_dir() / 'writing-guides.json'
+    if not path.is_file():
+        return []
+    with path.open('rb') as stream:
+        content = stream.read(65537)
+    if len(content) > 65536:
+        raise ValueError('작성 가이드 요약 파일은 64KiB까지 지원합니다.')
+    return json.loads(content)
 
 
 def public_link(value):
@@ -62,18 +76,31 @@ def hiring_context(db, job, company, organizations, catalog):
     }
 
 
-def build_position_report(db, jobs, documents=(), candidate_facts=None):
+def build_position_report(db, jobs, documents=(), candidate_facts=None, *, combine_documents=False, store=None):
     organizations = {}
     catalog = load_companies()
     for name in db.scalars(select(Job.organization).distinct()):
         if company := normalize_company(name):
             organizations.setdefault(company, []).append(name)
     variants = {}
-    for document in documents:
-        variants.setdefault(document.get('variant') or '미분류', []).append(document)
+    if combine_documents and documents:
+        variants[' + '.join(document['title'] for document in documents)] = documents
+    else:
+        for document in documents:
+            variants.setdefault(document.get('variant') or '미분류', []).append(document)
+    analyses = {(job.id, job.content_hash): structured_analysis(job) for job in jobs}
+    matches_by_variant = {}
+    if store is not None and variants:
+        from .experience import recommend
+        conditions = (Job.id.in_([job.id for job in jobs]),)
+        for variant, selected in variants.items():
+            result = recommend(db, [doc['id'] for doc in selected], conditions, len(jobs), store,
+                               analysis_cache=analyses, candidate_facts=candidate_facts,
+                               include_mismatches=True)
+            matches_by_variant[variant] = {item['job']['id']: item for item in result['items']}
     items = []
     for job in jobs:
-        analysis = structured_analysis(job)
+        analysis = analyses[(job.id, job.content_hash)]
         sections = analysis['sections']
         required = [r for r in sections['required'] if not r['non_required']]
         checks = [warning['message'] for warning in analysis.get('quality_warnings', [])]
@@ -87,8 +114,12 @@ def build_position_report(db, jobs, documents=(), candidate_facts=None):
             checks.append('모집 상태 또는 접수 기한을 확인하세요.')
         matches = []
         for variant, selected in variants.items():
-            assessment = assess_analysis(analysis, selected, candidate_facts=candidate_facts)
-            matches.append({'variant': variant, **assessment})
+            result = matches_by_variant.get(variant, {}).get(job.id)
+            if result:
+                matches.append({'variant': variant, 'fit': result['fit'], **result['assessment']})
+            else:
+                assessment = assess_analysis(analysis, selected, candidate_facts=candidate_facts)
+                matches.append({'variant': variant, 'fit': None, **assessment})
         items.append({
             'job_id': job.id, 'title': job.title,
             'company': hiring_context(db, job, normalize_company(job.organization), organizations, catalog),
@@ -100,4 +131,5 @@ def build_position_report(db, jobs, documents=(), candidate_facts=None):
         })
     return {'schema_version': 1, 'generated_at': datetime.now(timezone.utc).isoformat(),
             'scope': '수집 공고와 등록된 공식 채용 링크 기반. 회사 규모·재무·평판 등 별도 확인이 필요한 정보는 포함하지 않습니다.',
+            'writing_guides': load_writing_guides() if documents else [],
             'items': items}

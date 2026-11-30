@@ -21,7 +21,23 @@ if (Test-Path -LiteralPath $activeRuntime) {
     $env:DATABASE_URL = 'sqlite:///' + (Join-Path $runtimePath 'recruit.db')
 }
 $python = Join-Path $PSScriptRoot '.venv\Scripts\python.exe'
+function Assert-InstallCapacity {
+    $root = if ($env:RADAR_STORAGE_ROOT) { (Resolve-Path -LiteralPath $env:RADAR_STORAGE_ROOT).Path } else { $PSScriptRoot }
+    if (-not $env:RADAR_STORAGE_ROOT) {
+        $workspace = Split-Path -Parent $PSScriptRoot
+        if (Test-Path -LiteralPath (Join-Path $workspace 'sites\recruit-radar-web\bridge') -PathType Container) {
+            $root = $workspace
+        }
+    }
+    $used = (Get-ChildItem -LiteralPath $root -File -Force -Recurse | Measure-Object -Property Length -Sum).Sum
+    $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($PSScriptRoot))
+    $available = [Math]::Min(15000000000L - [long]$used, $drive.AvailableFreeSpace - 256000000L)
+    if ($available -lt 1000000000L) {
+        throw '설치 파일과 임시 파일을 위한 여유가 부족해 패키지 설치를 중단했습니다.'
+    }
+}
 if (-not (Test-Path -LiteralPath $python)) {
+    Assert-InstallCapacity
     $bootstrap = Get-Command py.exe -ErrorAction SilentlyContinue
     if ($bootstrap) {
         & $bootstrap.Source -3 -m venv .venv
@@ -31,17 +47,19 @@ if (-not (Test-Path -LiteralPath $python)) {
         & $bootstrap.Source -m venv .venv
     }
     if ($LASTEXITCODE -ne 0) { throw 'Python 3.11 이상이 필요합니다.' }
-    & $python -m pip install -e '.[dev,analysis,documents]'
+    & $python -m pip install --no-cache-dir -e '.[dev,analysis,documents]'
     if ($LASTEXITCODE -ne 0) { throw '패키지 설치 실패' }
 }
 & $python -c "import fastembed" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    & $python -m pip install -e '.[analysis]'
+    Assert-InstallCapacity
+    & $python -m pip install --no-cache-dir -e '.[analysis]'
     if ($LASTEXITCODE -ne 0) { throw '유사도 분석 패키지 설치 실패' }
 }
 & $python -c "import pypdf, reportlab" 2>$null
 if ($LASTEXITCODE -ne 0) {
-    & $python -m pip install -e '.[documents]'
+    Assert-InstallCapacity
+    & $python -m pip install --no-cache-dir -e '.[documents]'
     if ($LASTEXITCODE -ne 0) { throw '문서 분석/리포트 패키지 설치 실패' }
 }
 $alreadyRunning = $false

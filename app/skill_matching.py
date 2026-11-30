@@ -101,11 +101,13 @@ def _refresh_skill_index(db):
 
 SECTION = re.compile(r"(?i)(자격\s*요건|필수\s*(?:요건|사항|조건)|지원\s*자격|requirements|minimum qualifications|우대\s*(?:사항|조건|요건)|preferred qualifications|nice to have|주요\s*업무|담당\s*업무|responsibilities|복리후생|혜택|채용\s*절차|팀\s*소개|기술\s*스택)")
 
-def requirement_mentions(job, skills):
+def requirement_mentions(job, skills, *, sections=None):
     """Conservative section-based evidence; a mention is not eligibility proof."""
     from .posting_sections import extract_sections
     evidence = []
-    for section, rows in extract_sections(job).items():
+    if sections is None:
+        sections = extract_sections(job)
+    for section, rows in sections.items():
         for row in rows:
             category=section if section in ('required','preferred') else 'mentioned'
             if row.get('non_required') and category=='required':category='mentioned'

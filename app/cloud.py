@@ -29,8 +29,13 @@ from .schema import JobDraft
 from .crawlers.aggregators import InThisWorkPublicCrawler
 
 MAX_BYTES = 100_000_000
+MAX_COMPRESSED_BYTES = 25_000_000
 STATE_PATH = 'snapshot.json.gz'
 REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+')
+RECENT_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+RECENT_URL = 'https://zighang.com/recruitment/'
+RECENT_FIELDS = ('id', 'revision', 'state', 'error', 'checked', 'seen',
+                 'active', 'recheck_mode', 'deadline_on')
 
 
 class DevelopmentInThisWorkCrawler(InThisWorkPublicCrawler):
@@ -99,7 +104,7 @@ def validate_job(row):
 
 
 def decode_snapshot(blob):
-    if len(blob) > 25_000_000:
+    if len(blob) > MAX_COMPRESSED_BYTES:
         raise ValueError('Oversized compressed snapshot')
     with gzip.GzipFile(fileobj=io.BytesIO(blob)) as stream:
         raw = stream.read(MAX_BYTES + 1)
@@ -150,14 +155,47 @@ def export_snapshot(factory=SessionLocal, store=None, statuses=None, *, include_
             'source_status': statuses or {}}
 
 
+def compact_inventory(inventory):
+    """Keep discovery history without repeating the URL and column names per row."""
+    refs = inventory.get('aggregate_refs', [])
+    compact, remaining = [], []
+    expected = {*RECENT_FIELDS, 'source', 'url', 'payload'}
+    for row in refs:
+        if (row['source'] == 'zighang_recent' and row.keys() == expected
+                and row['payload'] is None and RECENT_ID.fullmatch(row['id'])
+                and row['url'] == RECENT_URL + row['id']):
+            compact.append([row[name] for name in RECENT_FIELDS])
+        else:
+            remaining.append(row)
+    if not compact:
+        return inventory
+    return {**inventory, 'aggregate_refs': remaining, 'zighang_recent_v1': compact}
+
+
+def inventory_rows(inventory, table):
+    yield from inventory.get(table, [])
+    if table == 'aggregate_refs':
+        for values in inventory.get('zighang_recent_v1', []):
+            if (not isinstance(values, list) or len(values) != len(RECENT_FIELDS)
+                    or not isinstance(values[0], str) or not RECENT_ID.fullmatch(values[0])):
+                raise ValueError('Invalid compact discovery inventory')
+            yield {'source': 'zighang_recent', 'url': RECENT_URL + values[0],
+                   'payload': None, **dict(zip(RECENT_FIELDS, values))}
+
+
 def encode_snapshot(doc):
+    if 'inventory' in doc:
+        doc = {**doc, 'inventory': compact_inventory(doc['inventory'])}
     raw = json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     if len(raw) > MAX_BYTES:
         raise ValueError('Snapshot exceeds state budget')
-    return gzip.compress(raw, mtime=0)
+    blob = gzip.compress(raw, mtime=0)
+    if len(blob) > MAX_COMPRESSED_BYTES:
+        raise ValueError('Compressed snapshot exceeds state budget')
+    return blob
 
 
-def merge_jobs(doc, factory=SessionLocal):
+def merge_jobs(doc, factory=SessionLocal, *, restore_tracked=False):
     # Validate the entire batch before opening a write transaction.
     parsed = [(row, *validate_job(row)) for row in doc['jobs']]
     counts = {'created': 0, 'updated': 0, 'unchanged': 0, 'skipped_newer_local': 0, 'skipped_non_development': 0}
@@ -171,7 +209,7 @@ def merge_jobs(doc, factory=SessionLocal):
             if fresh and fresh >= checked:
                 counts['skipped_newer_local'] += 1
                 continue
-            if not old and label_job(draft).it_match != 'yes':
+            if not restore_tracked and not old and label_job(draft).it_match != 'yes':
                 counts['skipped_non_development'] += 1
                 continue
             counts[upsert_job(db, draft)] += 1
@@ -195,7 +233,7 @@ def restore_inventory(doc, store):
     with store.db() as db:
         for table in ('aggregate_refs', 'aggregate_focus', 'aggregate_pages', 'aggregate_meta'):
             columns = [r[1] for r in db.execute(f'PRAGMA table_info({table})')]
-            for row in doc.get('inventory', {}).get(table, []):
+            for row in inventory_rows(doc.get('inventory', {}), table):
                 if row.get('source') not in ('zighang', 'inthiswork', 'zighang_company', 'zighang_recent'):
                     raise ValueError('Invalid cloud inventory source')
                 names = [c for c in columns if c in row]
@@ -209,7 +247,7 @@ def remote_snapshot(repo, previous=None):
     meta = json.loads(gh('api', f'repos/{repo}/contents/{STATE_PATH}?ref=state'))
     if meta['sha'] == previous:
         return meta['sha'], None
-    if meta.get('size', 0) > 25_000_000:
+    if meta.get('size', 0) > MAX_COMPRESSED_BYTES:
         raise ValueError('Oversized remote state')
     if meta.get('encoding') != 'base64':
         meta = json.loads(gh('api', f'repos/{repo}/git/blobs/{meta["sha"]}'))
@@ -305,7 +343,9 @@ async def collect_cloud(repo, budget=120):
     require_private(repo)
     init_db()
     _, doc = await asyncio.to_thread(remote_snapshot, repo)
-    merge_jobs(doc)
+    # The private checkpoint also contains previously tracked jobs that the
+    # current development filter might reject. Preserve them on runner restore.
+    merge_jobs(doc, restore_tracked=True)
     store = AggregateStore()
     restore_inventory(doc, store)
     from .crawlers.aggregators import ZighangPublicCrawler

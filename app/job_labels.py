@@ -41,19 +41,21 @@ class Labels:
         return d
 
 
-def experience_lines(draft):
+def experience_lines(draft, *, sections=None):
     from .posting_sections import extract_sections
-    sections=extract_sections(draft)
+    if sections is None:
+        sections=extract_sections(draft)
     # Preferred years and employee benefits are not minimum entry conditions.
     rows=sections['required'] or sections['other']
     return [row['text'] for row in rows if EXP_HINT.search(row['text']) or JUNIOR.search(row['text'])]
 
 
-def label_job(draft: JobDraft) -> Labels:
+def label_job(draft: JobDraft, *, lines=None) -> Labels:
     title = draft.title or ''
     short = ' '.join(filter(None, [title, draft.recruitment_type, draft.employment_type]))
     # Short anchored snippets avoid taking years from employee benefits / company history.
-    lines = experience_lines(draft)
+    if lines is None:
+        lines = experience_lines(draft)
     qualifiers = [line[max(0, m.start()-60):m.end()+180]
                   for line in lines for m in EXP_HINT.finditer(line)][:30]
     if not qualifiers:

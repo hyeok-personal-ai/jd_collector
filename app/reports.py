@@ -64,15 +64,26 @@ def position_report(data):
         for assessment in item['personal_assessments']:
             blocks += [('h3', assessment['variant'] + ' · ' + assessment['priority']),
                        ('p', assessment['priority_reason'])]
+            if fit := assessment.get('fit'):
+                blocks += [('p', f"복합 적합도 {fit['score']:.1f}점"), *fit_evidence_blocks(fit)]
+            else:
+                blocks.append(('p', '복합 적합도는 공고와 선택 문서의 분석 색인이 준비되면 표시됩니다.'))
             for row in assessment['requirements']:
                 if row['category'] == 'required' and row['state'] != 'optional':
                     blocks += [('quote', row['requirement']), ('p', row['label'] + ' · ' + row['reason'])]
                     for evidence in row['evidence'][:1]:
                         page = f" {evidence['page']}쪽" if evidence['page'] else ''
                         blocks += [('p', evidence['document_title'] + page), ('quote', evidence['text'])]
-            for guide in [g for g in assessment['guidance'] if g['category'] == 'required' and g['state'] not in ('supported', 'optional')][:3]:
+            for guide in [g for g in assessment['guidance'] if g['category'] in ('required', 'duties')
+                          and g['state'] not in ('supported', 'optional')][:4]:
                 blocks += [('quote', guide['requirement']), ('p', '이력서 · ' + guide['resume_action']),
                            ('p', '포트폴리오 · ' + guide['portfolio_action'])]
+    if data.get('writing_guides'):
+        blocks.append(('h2', '문서 수정의 참고 기준'))
+        for guide in data['writing_guides']:
+            pages = ', '.join(str(p) for p in guide['pages'])
+            blocks += [('p', guide['principle']),
+                       ('p', guide['source'] + ' · PDF ' + pages + '쪽')]
     return blocks
 
 
@@ -95,11 +106,25 @@ def experience_report(data):
               ('p', f"조건에 맞는 {data.get('eligible',0)}건 / 의미 비교 {data.get('compared',0)}건 중 상위 {len(data['items'])}건. 색인 대기 {data.get('unindexed',0)}건.")]
     for item in data['items']:
         blocks += [('h2', item['job']['title']), ('link', item['job']['original_url']), ('p', f"의미 유사도: {item['similarity']:.4f}")]
+        if fit := item.get('fit'):
+            blocks += [('p', f"복합 적합도 {fit['score']:.1f}점"), *fit_evidence_blocks(fit)]
         for pair in item['evidence_pairs']:
             blocks += [('h3', '공고 요구와 내 경험'), ('quote', pair['posting_text']),
                        ('p', pair['document_title']), ('quote', pair['text']), ('p', f"문장 유사도: {pair['similarity']:.4f}")]
         for guide in item['guidance']:
             blocks += [('h3', '지원 문서 보완 확인'), ('quote', guide['requirement']), ('p', guide['action'])]
+    return blocks
+
+
+def fit_evidence_blocks(fit):
+    categories = {'duties': '담당 업무', 'required': '필수 조건', 'preferred': '우대 조건'}
+    blocks = []
+    for evidence in fit['evidence']:
+        page = f" {evidence['page']}쪽" if evidence['page'] else ''
+        blocks += [('h3', categories[evidence['category']] + '과 경험 근거'),
+                   ('quote', evidence['requirement']),
+                   ('p', evidence['document_title'] + page + ' · ' + ', '.join(evidence['signals'])),
+                   ('quote', evidence['text'])]
     return blocks
 
 
@@ -130,6 +155,8 @@ def variants_report(data):
             blocks += [('h3', variant['variant']), ('p', f"{a['priority']} · 유형 내 {variant['rank']}위 · 유사도 {variant['similarity']:.4f}"),
                        ('p', f"필수 근거 {counts['supported']} · 불일치 {counts['mismatch']} · 미확인 {counts['unknown']} · 이력서 근거 {a['resume_supported']}"),
                        ('p', a['priority_reason'])]
+            if fit := variant.get('fit'):
+                blocks += [('p', f"복합 적합도 {fit['score']:.1f}점"), *fit_evidence_blocks(fit)]
             if variant.get('distinct_evidence'):
                 blocks.append(('p','이 유형에서만 확인한 근거: '+' / '.join(variant['distinct_evidence'])))
             if variant.get('evidence_in_other_versions'):

@@ -56,8 +56,9 @@ def seed_and_serve(port):
     store = ExperienceStore()
     for variant, skill in (("일반형", "Python"), ("Node형", "Node.js"), ("Java형", "Java")):
         store.save(variant + " QA", "resume", variant, f"{skill} API를 구현했습니다. Docker로 배포하고 실패 경로를 테스트했습니다.")
+    store.save("교차 QA", "portfolio", "Node형", "Node.js API를 구현하고 중복 요청 테스트를 작성했습니다.")
     model, tokenizer = Embedding(), Tokenizer()
-    index_documents(model, tokenizer, store, limit=3)
+    index_documents(model, tokenizer, store, limit=4)
     build_batch(model, tokenizer, limit=25)
     uvicorn.run("app.api:app", host="127.0.0.1", port=port, log_level="warning")
 
@@ -203,6 +204,39 @@ def test_detail_application_comparison_market_and_exports(page):
     expect(page.locator("#analysisResult table")).to_be_visible()
 
 
+def test_application_calendar_reminders_and_document_version_on_mobile(page):
+    from datetime import timedelta
+    from app.deadline_policy import today_kst
+
+    today = today_kst()
+    tomorrow = today + timedelta(days=1)
+    page.locator(".job-title").first.click()
+    page.locator("#applicationPanel summary").click()
+    page.locator("#applicationStatus").select_option("interview")
+    page.locator("#trackingAppliedOn").fill(today.isoformat())
+    page.locator("#trackingInterviewAt").fill(tomorrow.isoformat() + "T11:30")
+    page.locator("#trackingScreening").select_option("passed")
+    page.locator("#trackingResume").select_option(label="Node형 QA · Node형")
+    page.locator("#trackingPortfolio").select_option(label="교차 QA · Node형")
+    page.locator("#saveApplication").click()
+    expect(page.locator("#applicationMessage")).to_contain_text("저장")
+    page.locator("#closeDetail").click()
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#openApplications").click()
+    expect(page.locator("#trackerReminders")).to_contain_text("11:30 면접")
+    expect(page.locator("#trackerTotals")).to_contain_text("지원 1 · 결과 확인 1 · 통과 1")
+    page.locator("#trackerMonth").fill(tomorrow.isoformat()[:7])
+    page.locator(f'#trackerCalendar button[data-day="{tomorrow}"]').click()
+    expect(page.locator("#trackerEvents")).to_contain_text("11:30 면접")
+    page.get_by_text("제출 문서 버전별", exact=True).click()
+    expect(page.locator("#trackerVersions")).to_contain_text("Node형 QA")
+    expect(page.locator("#trackerVersions")).to_contain_text("교차 QA")
+    assert page.locator("#applicationTracker").evaluate("(dialog) => dialog.scrollWidth <= dialog.clientWidth")
+    page.locator("#trackerReminders button").filter(has_text="11:30 면접").click()
+    expect(page.locator("#trackingResume option").first).to_have_text("저장된 버전 · Node형 QA")
+
+
 def test_recommendations_and_position_personalization(page):
     page.locator("#openExperience").click()
     page.locator("#selectAllVariants").click()
@@ -222,11 +256,23 @@ def test_recommendations_and_position_personalization(page):
     expect(page.locator("#recommendationReport")).to_be_disabled()
     page.locator("#recommendDocuments").click()
     expect(page.locator("#recommendationResults .recommendation-card")).to_have_count(1)
+    expect(page.locator("#recommendationResults")).to_contain_text("복합 적합도")
+    page.locator("#documentCombination summary").click()
+    page.locator("#pairResumeA").select_option(label="Java형 QA · Java형")
+    page.locator("#pairResumeB").select_option(label="일반형 QA · 일반형")
+    page.locator("#pairPortfolioA").select_option(label="교차 QA · Node형")
+    page.locator("#compareCombinations").click()
+    expect(page.locator(".variant-stat")).to_have_count(2)
+    expect(page.locator(".variant-stats")).to_contain_text("조합 A")
     page.locator("#closeExperience").click()
     open_position(page)
     page.get_by_label("개인 적합도").select_option(label="Java형")
     page.get_by_role("button", name="미리보기에 반영").click()
     expect(page.frame_locator("#reportFrame").get_by_text("Java형", exact=False).first).to_be_visible()
+    page.get_by_label("이력서", exact=True).select_option(label="Java형 QA · Java형")
+    page.get_by_label("포트폴리오", exact=True).select_option(label="교차 QA · Node형")
+    page.get_by_role("button", name="미리보기에 반영").click()
+    expect(page.frame_locator("#reportFrame").get_by_text("Java형 QA + 교차 QA", exact=False).first).to_be_visible()
     assert save(page, "PDF", "radar-position").startswith(b"%PDF-")
     assert b"<html" in save(page, "HTML", "radar-position").lower()
 
@@ -239,6 +285,7 @@ def test_management_documents_and_mobile(page):
     page.keyboard.press("Escape")
     page.locator("#openCollection").click()
     expect(page.locator("#collectionSettings")).to_be_visible()
+    expect(page.locator("#storageStatus")).to_contain_text("추가 사용 가능")
     page.locator("#autoCollect").uncheck()
     page.get_by_role("button", name="설정 저장").click()
     expect(page.locator("#controlMessage")).to_contain_text("설정을 저장")

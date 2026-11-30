@@ -39,6 +39,8 @@ class ControlStore:
             CREATE TABLE IF NOT EXISTS bookmarks (job_id INTEGER PRIMARY KEY, saved_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS applications (job_id INTEGER PRIMARY KEY,
                 status TEXT NOT NULL DEFAULT 'none', note TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS application_tracking (
+                job_id INTEGER PRIMARY KEY, details TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS duplicate_members (job_id INTEGER PRIMARY KEY, group_id TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS duplicate_rejections (a INTEGER NOT NULL,b INTEGER NOT NULL,PRIMARY KEY(a,b));
             CREATE TABLE IF NOT EXISTS worker (id INTEGER PRIMARY KEY CHECK(id=1), heartbeat REAL NOT NULL);
@@ -263,12 +265,42 @@ class ControlStore:
                               (status,) if status else ()).fetchall()
             return {r['job_id']:dict(r) for r in rows}
 
-    def save_application(self, job_id, status, note):
+    @staticmethod
+    def application_record(row):
+        record = dict(row)
+        details = record.pop('details', None)
+        if details:
+            record['tracking'] = json.loads(details)
+        return record
+
+    def application(self, job_id):
+        with self.connection() as db:
+            row = db.execute('''SELECT applications.*, application_tracking.details
+                FROM applications LEFT JOIN application_tracking USING(job_id) WHERE job_id=?''', (job_id,)).fetchone()
+            return self.application_record(row) if row else {'job_id': job_id, 'status': 'none', 'note': ''}
+
+    def tracked_applications(self):
+        with self.connection() as db:
+            rows = db.execute('''SELECT applications.*, application_tracking.details
+                FROM applications LEFT JOIN application_tracking USING(job_id)
+                WHERE status != 'none' OR details IS NOT NULL ORDER BY updated_at DESC''')
+            return [self.application_record(row) for row in rows]
+
+    def save_application(self, job_id, status, note, tracking=None):
         with self.connection() as db:
             db.execute('''INSERT INTO applications VALUES (?,?,?,?) ON CONFLICT(job_id)
                 DO UPDATE SET status=excluded.status,note=excluded.note,updated_at=excluded.updated_at''',
                        (job_id,status,note,time.time()))
-        return self.applications()[job_id]
+            if tracking is not None:
+                existing = db.execute('SELECT details FROM application_tracking WHERE job_id=?', (job_id,)).fetchone()
+                details = json.loads(existing[0]) if existing else {}
+                details.update(tracking)
+                db.execute('''INSERT INTO application_tracking VALUES (?,?) ON CONFLICT(job_id)
+                    DO UPDATE SET details=excluded.details''',
+                           (job_id, json.dumps(details, ensure_ascii=False)))
+            row = db.execute('''SELECT applications.*, application_tracking.details
+                FROM applications LEFT JOIN application_tracking USING(job_id) WHERE job_id=?''', (job_id,)).fetchone()
+            return self.application_record(row)
 
     def duplicate_reviews(self):
         with self.connection() as db:

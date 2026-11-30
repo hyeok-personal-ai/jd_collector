@@ -37,8 +37,9 @@ def plain_body(job):
     return plain_text(job.body_text)
 
 
-def extract_sections(job):
-    raw=plain_body(job)
+def extract_sections(job, *, raw=None):
+    if raw is None:
+        raw = plain_body(job)
     sections={k:[] for k in ('duties','required','preferred','conditions','other')}
     matches=list(HEADING.finditer(raw))
     for pattern in (FLAT_HEADING,COLON_HEADING):

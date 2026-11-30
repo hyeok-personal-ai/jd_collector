@@ -58,6 +58,14 @@ def test_import_is_idempotent_and_updates_existing_id(factory,monkeypatch,tmp_pa
     assert control.settings()['max_items']==17
 
 
+def test_runner_restores_tracked_postings_even_if_local_feed_filters_them(factory):
+    doc = document()
+    doc['jobs'][0]['job'].update(title='시설 미화원', body_text='건물 청소와 관리 업무')
+    assert cloud.merge_jobs(doc, factory)['skipped_non_development'] == 1
+    assert cloud.merge_jobs(doc, factory, restore_tracked=True)['created'] == 1
+    assert cloud.merge_jobs(doc, factory, restore_tracked=True)['skipped_newer_local'] == 1
+
+
 def test_old_snapshot_cannot_overwrite_newer_local_status(factory):
     doc = document()
     draft = JobDraft.model_validate(doc['jobs'][0]['job']).model_copy(update={'source_status': 'closed'})
@@ -111,6 +119,35 @@ def test_bounded_decompression_and_untrusted_links(monkeypatch):
     row['job']['apply_url'] = 'javascript:alert(1)'
     with pytest.raises(ValueError):
         cloud.validate_job(row)
+
+
+def test_recent_discovery_compaction_preserves_resume_state(tmp_path, monkeypatch):
+    from app.crawlers.zighang_recent import pending_recent
+
+    store = cloud.AggregateStore(tmp_path / 'inventory.sqlite3')
+    source = 'zighang_recent'
+    page = 'https://zighang.com/seo/sitemap/sitemap-recruitment-1.xml'
+    store.pages(source, [page])
+    store.save_page(source, page, [
+        {'id': f'00000000-0000-0000-0000-{index:012x}',
+         'url': f'https://zighang.com/recruitment/00000000-0000-0000-0000-{index:012x}',
+         'revision': '2026-11-30T03:00:00Z'}
+        for index in range(200)
+    ])
+    store.mark(source, ID, 'done', active=False)
+    with store.db() as db:
+        refs = [dict(row) for row in db.execute('SELECT * FROM aggregate_refs ORDER BY rowid')]
+    doc = document()
+    doc['inventory'] = {'aggregate_refs': refs}
+    monkeypatch.setattr(cloud, 'MAX_BYTES', 40_000)
+    legacy_raw = json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode()
+    assert len(legacy_raw) > cloud.MAX_BYTES
+    wire = cloud.decode_snapshot(cloud.encode_snapshot(doc))
+    assert len(wire['inventory']['zighang_recent_v1']) == 200
+    assert list(cloud.inventory_rows(wire['inventory'], 'aggregate_refs')) == refs
+    resumed = cloud.AggregateStore(tmp_path / 'resumed.sqlite3')
+    cloud.restore_inventory(wire, resumed)
+    assert pending_recent(resumed) == pending_recent(store)
 
 
 def test_public_repository_is_rejected_before_any_data_upload(monkeypatch):

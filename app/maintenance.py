@@ -28,13 +28,17 @@ def database_paths():
 
 
 def create_backup():
+    from .storage_budget import require_capacity
     paths = database_paths()
+    # Allow for both the SQLite copies and an archive whose entries do not compress.
+    require_capacity(2 * sum(path.stat().st_size for path in paths.values()) + 8_000_000)
     folder = data_dir() / 'backups'
     folder.mkdir(exist_ok=True)
     destination = folder / (datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + uuid.uuid4().hex[:6] + '.zip')
     manifest = {'format': 1, 'created_at': datetime.now(timezone.utc).isoformat(), 'files': {}}
-    with tempfile.TemporaryDirectory(prefix='radar-backup-') as temporary:
-        with ZipFile(destination, 'w', ZIP_DEFLATED) as archive:
+    with tempfile.TemporaryDirectory(prefix='.radar-backup-', dir=folder) as temporary:
+        staging = Path(temporary) / 'backup.zip'
+        with ZipFile(staging, 'w', ZIP_DEFLATED) as archive:
             for name, source in paths.items():
                 if not source.exists():
                     raise FileNotFoundError(source)
@@ -47,9 +51,12 @@ def create_backup():
                         raise ValueError('Database integrity check failed')
                 finally:
                     dst.close(); src.close()
-                manifest['files'][name] = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+                with snapshot.open('rb') as stream:
+                    manifest['files'][name] = hashlib.file_digest(stream, 'sha256').hexdigest()
                 archive.write(snapshot, name)
+                snapshot.unlink()
             archive.writestr('manifest.json', json.dumps(manifest, indent=2))
+        staging.replace(destination)
     return {'path': str(destination), 'bytes': destination.stat().st_size, 'files': list(paths)}
 
 
