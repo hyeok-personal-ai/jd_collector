@@ -20,6 +20,7 @@ from .company_catalog import load_companies, STAGES
 from .site_family import identify, catalog_report
 from .verification_store import latest_reports, verification_overview
 import asyncio
+import logging
 import os
 from fastapi import Request
 from fastapi.responses import Response
@@ -27,6 +28,15 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .control import ControlStore
 from .skill_matching import normalize_skills, score_expression, match_details, BACKEND_TITLE, INFRA_TITLE, ensure_skill_index
+
+
+def keep_access_record(record):
+    """The local relay's successful health probes would otherwise fill the access log."""
+    args = record.args
+    return not (isinstance(args, tuple) and len(args) == 5
+                and isinstance(args[0], str) and args[0].startswith('127.0.0.1:')
+                and args[1] == 'GET' and args[2] == '/api/health' and args[4] == 200)
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -47,9 +57,12 @@ async def lifespan(_app: FastAPI):
         from .site_relay import relay_configuration, supervise_site_relay
         if config := relay_configuration():
             site_worker = asyncio.create_task(supervise_site_relay(*config))
+    access_log = logging.getLogger('uvicorn.access')
+    access_log.addFilter(keep_access_record)
     try:
         yield
     finally:
+        access_log.removeFilter(keep_access_record)
         if site_worker:
             site_worker.cancel()
             await asyncio.gather(site_worker, return_exceptions=True)
