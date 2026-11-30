@@ -114,6 +114,9 @@ def aggregate_status(session: SessionDep):
         checked=(latest.finished_at or latest.started_at) if latest else None
         item['latest_run']={'status':latest.status,'checked_at':checked.replace(tzinfo=timezone.utc).isoformat(),
                             'error':latest.error_summary} if latest else None
+        last_success = session.scalar(select(CrawlRun.finished_at).where(CrawlRun.source_id == source,
+            CrawlRun.status == 'completed', CrawlRun.finished_at.is_not(None)).order_by(CrawlRun.finished_at.desc()).limit(1))
+        item['last_success_at'] = last_success.replace(tzinfo=timezone.utc).isoformat() if last_success else None
         item['development_open'] = session.scalar(select(func.count()).select_from(Job).join(
             JobClassification, (JobClassification.source_id == Job.source_id) &
             (JobClassification.external_id == Job.external_id)).where(Job.source_id == source,

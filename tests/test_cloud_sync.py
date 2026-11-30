@@ -58,6 +58,22 @@ def test_import_is_idempotent_and_updates_existing_id(factory,monkeypatch,tmp_pa
     assert control.settings()['max_items']==17
 
 
+def test_source_history_keeps_success_when_next_run_is_rate_limited():
+    snapshot = document()
+    successful = (utcnow() - timedelta(days=1)).isoformat()
+    previous = {'source_status': {
+        'zighang': {'status': 'completed', 'checked_at': successful},
+        'inthiswork': {'status': 'failed', 'checked_at': successful},
+    }}
+    snapshot['source_status'] = {'zighang': {'status': 'cooldown', 'checked_at': snapshot['generated_at']}}
+    first = cloud.source_sync_history(previous, snapshot)
+    assert first['zighang']['last_completed_at'] == successful
+    assert first['zighang']['last_saved_posting_at'] == snapshot['jobs'][0]['checked_at']
+    assert first['inthiswork'] == {}
+    snapshot['jobs'].clear()
+    assert cloud.source_sync_history({'source_history': first}, snapshot) == first
+
+
 def test_runner_restores_tracked_postings_even_if_local_feed_filters_them(factory):
     doc = document()
     doc['jobs'][0]['job'].update(title='시설 미화원', body_text='건물 청소와 관리 업무')

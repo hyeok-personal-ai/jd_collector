@@ -277,6 +277,31 @@ def sync_status():
     return {'configured': config.exists(), **(json.loads(status.read_text(encoding='utf-8')) if status.exists() else {})}
 
 
+def source_sync_history(previous, snapshot):
+    """Keep the last completed run visible when the next attempt is limited."""
+    old_status = previous.get('source_status', {})
+    current_status = snapshot.get('source_status', {})
+    old_history = previous.get('source_history', {})
+    history = {}
+    for source in ('zighang', 'inthiswork'):
+        row = {}
+        successful = old_history.get(source, {}).get('last_completed_at')
+        for status in (old_status, current_status):
+            attempt = status.get(source, {})
+            if attempt.get('status') == 'completed' and attempt.get('checked_at'):
+                checked = stamp(attempt['checked_at'])
+                if not successful or checked > stamp(successful):
+                    successful = checked.isoformat()
+        if successful:
+            row['last_completed_at'] = successful
+        saved = [stamp(item['checked_at']) for item in snapshot['jobs'] if item['job']['source_id'] == source]
+        saved.extend(stamp(value) for value in [old_history.get(source, {}).get('last_saved_posting_at')] if value)
+        if saved:
+            row['last_saved_posting_at'] = max(saved).isoformat()
+        history[source] = row
+    return history
+
+
 async def merge_without_blocking(doc):
     task=asyncio.create_task(asyncio.to_thread(merge_jobs,doc))
     try:
@@ -304,10 +329,12 @@ async def sync_once():
     try:
         sha, doc = await asyncio.to_thread(remote_snapshot, config['repository'], previous.get('sha'))
         if doc:
+            history = source_sync_history(previous, doc)
             async with writer_guard(SessionLocal):
                 counts = await merge_without_blocking(doc)
             result.update(status='synced', sha=sha, imported_at=utcnow().isoformat(), counts=counts,
-                          source_status=doc.get('source_status', {}), cloud_generated_at=doc['generated_at'])
+                          source_status=doc.get('source_status', {}), source_history=history,
+                          cloud_generated_at=doc['generated_at'])
         else:
             result['status'] = 'current'
         result.pop('error', None)
@@ -318,10 +345,12 @@ async def sync_once():
     except Exception as exc:
         result.update(status='error', error=type(exc).__name__ + ': private cloud sync unavailable; check gh login/permission')
     finally:
-        temp = status_path.with_suffix('.tmp')
-        temp.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
-        temp.replace(status_path)
-        lock.release()
+        try:
+            temp = status_path.with_suffix('.tmp')
+            temp.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+            temp.replace(status_path)
+        finally:
+            lock.release()
     return result
 
 

@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from app import api
 from app.aggregate_store import AggregateStore
-from app.database import Base, get_session
+from app.database import Base, CrawlRun, get_session, utcnow
 from app.deadline_policy import today_kst
 from app.repository import upsert_job
 from app.schema import JobDraft
@@ -26,6 +26,9 @@ def test_progress_separates_open_unknown_and_historical_backlog(monkeypatch, tmp
                 ('expired','open',today_kst()-timedelta(days=1)), ('unverified','unknown',None)]:
             upsert_job(db, JobDraft(source_id='inthiswork', external_id=identifier, title=identifier,
                 original_url='https://inthiswork.com/'+identifier, source_status=state, deadline_on=deadline))
+        now = utcnow()
+        db.add(CrawlRun(source_id='inthiswork', status='completed', finished_at=now-timedelta(hours=1)))
+        db.add(CrawlRun(source_id='inthiswork', status='failed', finished_at=now))
         db.commit()
     store = AggregateStore()
     store.pages('inthiswork', ['page'])
@@ -46,6 +49,8 @@ def test_progress_separates_open_unknown_and_historical_backlog(monkeypatch, tmp
         wp, zighang = response.json()['items']
         assert wp['saved'] == {'open':1, 'closed':1, 'unknown':1, 'total':3}
         assert wp['remaining_open'] == 0
+        assert wp['last_success_at'] < wp['latest_run']['checked_at']
+        assert wp['latest_run']['status'] == 'failed'
         assert zighang['inventory']['pending'] == 1
         assert zighang['remaining_open'] is None
         assert zighang['saved']['open'] == 0
